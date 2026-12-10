@@ -436,7 +436,10 @@ def classify(prompt, rules=None):
     text = own_words(prompt)
     clauses = [
         c.strip()
-        for c in re.split(r"[.!?;]+(?=\s|$)|:+(?=\s|$)(?!\s*[~/\w][^\s]*\.\w{2,5}\b)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+", text)
+        for c in re.split(
+            r"[.!?;]+(?=\s|$)|:+(?=\s|$)(?!\s*[~/\w][^\s]*\.\w{2,5}\b)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+",
+            text,
+        )
         if c.strip()
     ]
     verdicts = [_clause(c, rules, rx) for c in clauses] or [Verdict("none")]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "printerkit"
-version = "0.0.4"
+version = "0.0.5"
 description = "Let AI agents operate your printer and scanner safely: print with guardrails, scan, read ink and alerts, run maintenance, guide manual steps from the manufacturer's manual, and plan manual duplex."
 readme = "README.md"
 requires-python = ">=3.10"
