@@ -166,6 +166,7 @@ _REQ_EN = re.compile(
     r"|\b(?:can|could|would|will) you (?:please |kindly |also |just |now |go ahead and )*(?:re)?print\b"
     r"|\b(?:i want|i need|i'd like|i would like) you to (?:re)?print\b"
     r"|\b(?:please|pls) (?:re)?print\b"
+    r"|\bhelp (?:me|us) (?:to )?(?:re)?print\b"  # "help me print this PDF" is an order to the agent, not the user printing
     r"|\b(?:go ahead and|feel free to|you can|you may|you should) (?:re)?print\b"
     r"|\b(?:and|then|and then) (?:please |also |just )?(?:re)?print\b"
 )
@@ -175,6 +176,7 @@ _REQ_FR = re.compile(
     r"|tu veux bien|merci d'|merci de |je veux que tu|j'aimerais que tu|il faut que tu|tu vas)"
     r" ?(?:me |m'|nous |l'|les |la |le |lui )?(?:re)?imprim(?:er|es|e|ez)\b"
     r"|\b(?:et|puis|ensuite) (?:re)?imprime(?:z)?\b"
+    r"|\baide(?:z)?-(?:moi|nous) (?:a )?imprimer\b"
     r"|\blance\w* (?:l'|une )impression\b|\bfai\w+(?:-moi)? (?:une impression|un tirage)\b"
 )
 _NOT_REQUEST = re.compile(  # first person, auxiliaries, conditionals: someone printing, not an order to print
@@ -434,7 +436,7 @@ def classify(prompt, rules=None):
     text = own_words(prompt)
     clauses = [
         c.strip()
-        for c in re.split(r"[.!?;:]+(?=\s|$)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+", text)
+        for c in re.split(r"[.!?;]+(?=\s|$)|:+(?=\s|$)(?!\s*[~/\w][^\s]*\.\w{2,5}\b)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+", text)
         if c.strip()
     ]
     verdicts = [_clause(c, rules, rx) for c in clauses] or [Verdict("none")]
