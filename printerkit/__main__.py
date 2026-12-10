@@ -1,0 +1,547 @@
+"""``printerkit``: printers, scanners, ink, maintenance, manuals and the print guard, from one command.
+
+Run ``printerkit --help`` for the verbs, ``printerkit VERB --help`` for each one's options.
+Gated verbs (``print``, ink-using ``maintain`` actions, loosening ``rules`` changes) exit 3 with
+one sentence to relay when the user's yes is missing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .util import PrinterkitError
+
+
+def _out(obj, as_json: bool):
+    if as_json or not isinstance(obj, (str, list)):
+        print(json.dumps(obj, indent=1, ensure_ascii=False, default=str))
+    elif isinstance(obj, list):
+        print("\n".join(map(str, obj)))
+    else:
+        print(obj)
+
+
+def _reg():
+    from . import printers
+
+    return printers, printers.load()
+
+
+def _profile(name):
+    printers, reg = _reg()
+    if not reg.get("printers"):
+        raise PrinterkitError("no printer registered yet: run `printerkit printers discover`")
+    return printers.get(reg, name)
+
+
+# ------------------------------------------------------------------ printers
+
+
+def cmd_printers(a):
+    printers, reg = _reg()
+    if a.action == "discover":
+        from .devices import queues
+
+        new = printers.discover(reg, queues())
+        printers.save(reg)
+        return f"registered: {', '.join(new) or 'nothing new'}; default: {reg.get('default')}"
+    if a.action == "add":
+        printers.add(reg, a.name, queue=a.queue, model=a.model or "", aliases=a.alias or [], make_default=a.default)
+        printers.save(reg)
+        return f"added {a.name} -> {a.queue}"
+    if a.action == "remove":
+        printers.remove(reg, a.name)
+        printers.save(reg)
+        return f"removed {a.name}"
+    if a.action == "default":
+        reg["default"] = printers.resolve(reg, a.name)
+        printers.save(reg)
+        return f"default printer: {reg['default']}"
+    if a.action == "alias":
+        p = reg["printers"][printers.resolve(reg, a.name)]
+        p["aliases"] = sorted(set(p.get("aliases", [])) | set(a.alias or []))
+        printers.save(reg)
+        return f"{a.name} is also called: {', '.join(p['aliases'])}"
+    if a.action == "set":
+        if a.key in ("rules", "queue"):
+            raise PrinterkitError("use `printerkit rules set ... --printer NAME` for rule overrides")
+        reg["printers"][printers.resolve(reg, a.name)][a.key] = a.value
+        printers.save(reg)
+        return f"{a.name}.{a.key} = {a.value}"
+    if a.action == "show":
+        return printers.get(reg, a.name)
+    rows = [f"{'*' if n == reg.get('default') else ' '} {n:<14} {p.get('queue', ''):<30} {p.get('vendor', ''):<8} "
+            f"{'overrides: ' + json.dumps(p['rules']) if p.get('rules') else ''}" for n, p in reg["printers"].items()]
+    return rows or ["no printer registered: run `printerkit printers discover`"]
+
+
+# ------------------------------------------------------------------ status, ink, jobs
+
+
+def cmd_status(a):
+    from .status import status
+
+    names = [a.printer] if a.printer or not a.all else list(_reg()[1]["printers"])
+    out = []
+    for n in names:
+        p = _profile(n)
+        s = status(p["queue"], live=not a.cached)
+        s["printer"] = p["name"]
+        out.append(s)
+    if a.json:
+        return out
+    lines = []
+    for s in out:
+        lines.append(f"{s['printer']}: {s.get('state') or '?'} ({s.get('source')})")
+        for sup in s.get("supplies", []):
+            lines.append(f"  {sup['name']:<14} {sup['level']:>4}%  {sup.get('flag', '')}")
+        for pr in s.get("problems", []):
+            lines.append(f"  ! {pr['meaning']}")
+    return lines
+
+
+def cmd_ink(a):
+    from . import supplies
+    from .status import status
+
+    printers, reg = _reg()
+    if a.action == "shops":
+        shop = reg.setdefault("shopping", {"country": "", "suppliers": []})
+        if a.country:
+            shop["country"] = a.country.lower()
+        if a.shop:
+            shop["suppliers"] = [s if s in supplies.SUPPLIERS or s == "vendor" else {"name": s.split("=", 1)[0],
+                                 "url": s.split("=", 1)[1]} for s in a.shop]
+        printers.save(reg)
+        return shop
+    if a.action == "code":
+        p = reg["printers"][printers.resolve(reg, a.printer)]
+        codes = p.setdefault("supplies", {}).setdefault("codes", {})
+        codes[a.key] = {"code": a.code, "part": a.part or "", "source": "set by the user"}
+        printers.save(reg)
+        return codes[a.key]
+    if a.action == "link":
+        p = reg["printers"][printers.resolve(reg, a.printer)]
+        links = p.setdefault("supplies", {}).setdefault("links", {})
+        code, url = a.key, a.url or a.code
+        if not (code and url):
+            raise PrinterkitError("usage: printerkit ink link CODE URL [--printer P]")
+        links[code] = sorted(set(supplies._as_list(links.get(code))) | {url})
+        printers.save(reg)
+        return links
+    names = list(reg["printers"]) if a.all_printers else [printers.resolve(reg, a.printer)]
+    plans = []
+    for n in names:
+        prof = dict(reg["printers"][n], name=n)
+        plan = supplies.shopping_list(prof, status(prof["queue"], live=True), which="all" if a.all else "low",
+                                      shopping=reg.get("shopping"))
+        found = {it["key"]: {"code": it["code"], "part": it.get("part", ""), "source": it["code_source"]}
+                 for it in plan["items"] if it["code"]}
+        codes = reg["printers"][n].setdefault("supplies", {}).setdefault("codes", {})
+        for k, v in found.items():
+            codes.setdefault(k, v)  # cache what the printer told us
+        plans.append(plan)
+        if a.open:
+            supplies.open_links([it["links"][0]["url"] for it in plan["items"] if it["links"]])
+    printers.save(reg)
+    if a.json:
+        return plans
+    lines = []
+    for plan in plans:
+        lines.append(f"{plan['printer']} (shops for: {plan['country']})")
+        if not plan["items"]:
+            lines.append("  nothing is low")
+        for it in plan["items"]:
+            lines.append(f"  {it['supply']}: {it['level']}% {it['flag']} -> {it['code'] or '?'}"
+                         f"{' (part ' + it['part'] + ')' if it.get('part') else ''}")
+            lines += [f"    {lk['shop']:<8} {lk['url']}" for lk in it["links"]]
+    lines.append("printerkit does not buy anything: these open a product page or a search; the checkout is yours.")
+    return lines
+
+
+def cmd_jobs(a):
+    from .printing import jobs
+
+    return jobs(_profile(a.printer)["queue"] if a.printer else None)
+
+
+def cmd_cancel(a):
+    from .printing import cancel
+
+    return cancel(a.job)
+
+
+# ------------------------------------------------------------------ print, offer
+
+
+def cmd_print(a):
+    from .guard import engine
+    from .printing import lp_command_for, printer_answers, submit
+
+    job = engine.job_spec(a)
+    summary = (f"{job['file']}: {job['pages_total'] if job['pages_total'] is not None else '?'} pages "
+               f"({job['sheets'] if job['sheets'] is not None else '?'} sheets) on {job['printer']}")
+    if a.dry_run:
+        return {"would_send": " ".join(lp_command_for(job)), "summary": summary, "fp": job["fp"]}
+    permit = engine.authorize(job)
+    if job["_rules"]["offline"]["policy"] == "wait" and not printer_answers(job["queue"]):
+        raise engine.Refused("printer_not_ready", engine.sentence("printer_not_ready", job), engine.EXIT_NOT_READY)
+    res = submit(job, permit=permit)
+    return f"sent: {summary}, job {res['job']}"
+
+
+def cmd_offer(a):
+    from .guard import engine, state
+
+    job = engine.job_spec(a)
+    pend = state.save_pending(a.session or "terminal", {"kind": "offer", "fp": job["fp"], "label": job["file"]})
+    return engine.sentence("not_asked", job) + f"  [{pend['id']}]"
+
+
+# ------------------------------------------------------------------ scan
+
+
+def cmd_scanners(a):
+    from .scan import capabilities, scanners
+
+    found = scanners()
+    return [{"name": s.name, "url": s.url, **(capabilities(s) if a.caps else {})} for s in found] if a.json or a.caps \
+        else [f"{s.name}  {s.url}" for s in found] or ["no scanner answering"]
+
+
+def cmd_scan(a):
+    from .scan import resolve_scanner, scan
+
+    files = scan(Path(a.out), scanner=resolve_scanner(a.scanner), dpi=a.dpi, color=a.color, source=a.source,
+                 duplex=a.duplex)
+    return [str(f) for f in files]
+
+
+# ------------------------------------------------------------------ maintenance
+
+
+def cmd_maintain(a):
+    from . import maintenance
+    from .guard import engine
+
+    p = _profile(a.printer)
+    model = p.get("model", "")
+    if a.action in (None, "list"):
+        return [f"{k:<22} tier {engine.MAINT_TIERS.get(k, 0)}  {v.cost}" for k, v in maintenance.ACTIONS.items()]
+    if a.action == "next":
+        step = maintenance.next_step(a.after)
+        return maintenance.how_to(step.key, model=model) if step else "nothing further on the ladder: contact support"
+    if a.action == "how":
+        return maintenance.how_to(a.what, model=model, web_page=p.get("web_page", ""))
+    if a.action == "probe":
+        from .vendors.canon_rui import RemoteUI
+
+        if p.get("vendor") != "canon" or not p.get("host"):
+            raise PrinterkitError("the direct driver is Canon-only for now, and needs the printer's host in its profile")
+        return RemoteUI(p["host"]).probe()
+    if a.action == "guided":
+        return maintenance.run_guided(a.what, model=model, web_page=p.get("web_page") or f"http://{p.get('host')}/")
+    if a.action not in engine.MAINT_TIERS:
+        raise PrinterkitError(f"unknown action {a.action!r}; see `printerkit maintain list`")
+    job = engine.maint_spec(a.action, p["name"])
+    engine.authorize(job)
+    if p.get("vendor") == "canon" and p.get("host"):
+        from .vendors.canon_rui import RemoteUI
+
+        ui = RemoteUI(p["host"])
+        try:
+            ui.start(a.action)
+        finally:
+            ui.close()
+        engine.state.record("maintenance", action=a.action, printer=p["name"])
+        return f"started {a.action} on {p['name']}"
+    return maintenance.run_guided(a.action, model=model, web_page=p.get("web_page", ""))
+
+
+# ------------------------------------------------------------------ duplex
+
+
+def cmd_duplex(a):
+    from . import duplex
+    from .duplex import planner
+
+    p = _profile(a.printer)
+    path = planner.ARCHETYPES[a.paper_path or p.get("paper_path") or "rear_feed_inkjet"]
+    if a.action == "plan":
+        pl = planner.plan(path, planner.Document(a.pages, binding=a.binding))
+        return {"steps": list(pl.steps), "move": pl.move, "first_pass": pl.first_pass_order,
+                "second_pass": pl.second_pass_order, "odd": pl.odd_page_handling,
+                "images": [str(duplex.image_for(s)) for s in pl.steps if _exists(duplex, s)]}
+    if a.action == "split":
+        return duplex.pass_files(a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding)
+    raise PrinterkitError("duplex: plan or split")
+
+
+def _exists(duplex, step):
+    try:
+        return duplex.image_for(step).exists()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# ------------------------------------------------------------------ manuals
+
+
+def cmd_manuals(a):
+    from . import manuals
+
+    if a.action == "list":
+        return manuals.stored()
+    if a.action == "refresh":
+        return manuals.refresh_all()
+    p = _profile(a.printer) if a.printer or a.action != "show" else {}
+    model = p.get("manual_model") or p.get("model", "")
+    if a.action == "fetch":
+        return manuals.fetch(p.get("vendor", ""), model)
+    if a.action == "search":
+        return manuals.search(p.get("vendor", ""), model, " ".join(a.query))
+    if a.action == "show":
+        return manuals.show(a.query[0])
+    raise PrinterkitError("manuals: list, fetch, refresh, search or show")
+
+
+# ------------------------------------------------------------------ rules and the guard
+
+
+def cmd_rules(a):
+    from . import printers
+    from .guard import engine, state
+    from .guard import rules as R
+
+    reg = printers.load()
+    if a.action == "show":
+        eff = printers.effective_rules(R.load(), reg, a.printer) if reg.get("printers") and a.printer else R.load()
+        return eff if a.json else [f"{k:<42} {json.dumps(_get(eff, k))[:60]:<62} {v}" for k, v in R.EXPLAIN.items()]
+    if a.action == "log":
+        return R.read_log(a.n) + state.ledger(a.n, event="rule_change")
+    if a.action == "test":
+        from .guard.classify import classify
+
+        v = classify(" ".join(a.words), engine._flat(R.load()))
+        return {"verdict": v.kind, "code": v.code, "targets": v.targets}
+    op = a.action
+    key, value = a.key, a.value
+    if op in ("add-extension", "remove-extension"):
+        op, key, value = op.split("-")[0], "trigger.printable_extensions", a.key
+    base = printers.effective_rules(R.load(), reg, a.printer) if a.printer else R.load()
+    old, new = R.plan_change(base, key, op, value)
+    direction = R.direction(key, old, new)
+    if direction == "looser":
+        fp = state.fingerprint({"key": key, "op": op, "value": value, "printer": a.printer})
+        if not state.take_grant(fp) and not engine._tty_yes(f"Loosen the print rules: {key}: {old} -> {new}?"):
+            raise engine.Refused("loosen_rule", f"NOT CHANGED: {key}: {old} -> {new} makes printing easier and needs "
+                                 "the user's yes (ask them in these words: \"Change your print rules: "
+                                 f"{key}: {old} -> {new}? Reply yes or no.\")", engine.EXIT_NEEDS_YES)
+    entry = engine._apply_rule_change({"key": key, "op": op, "value": value}, because=a.because or "",
+                                      how=direction, printer=a.printer)
+    return f"{entry['key']}: {entry['old']} -> {entry['new']} ({direction})"
+
+
+def _get(d, key):
+    for part in key.split("."):
+        d = d.get(part, {}) if isinstance(d, dict) else {}
+    return d
+
+
+def cmd_pending(a):
+    from .guard import state
+
+    return [p for p in (state._read(f) for f in state._dir("pending").glob("*.json")) if p]
+
+
+def cmd_approve(a):
+    from .guard import engine
+
+    return engine.approve(a.id)
+
+
+def cmd_pause(a):
+    from .guard import state
+
+    state.pause(a.session or "all", "user")
+    return "printing paused"
+
+
+def cmd_resume(a):
+    from .guard import state
+
+    state.resume(a.session or "all")
+    return "printing resumed"
+
+
+def cmd_ledger(a):
+    from .guard import state
+
+    return state.ledger(a.n, event=a.event)
+
+
+def cmd_explain(a):
+    from .guard import engine, state
+
+    last = state.ledger(1, event="sent")
+    if not last:
+        return "nothing printed yet"
+    return {"last_print": last[0], "proposal": engine.propose_from(last[0])}
+
+
+def cmd_guard(a):
+    from .guard.hook import main as hook_main
+
+    return hook_main() or None
+
+
+def cmd_install(a):
+    from .install import install
+
+    return install(a.harness, dry_run=a.dry_run, scope=a.scope)
+
+
+def cmd_doctor(a):
+    from .install import doctor
+
+    return doctor()
+
+
+# ------------------------------------------------------------------ parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    from .guard.engine import print_parser
+
+    ap = argparse.ArgumentParser(prog="printerkit", description=__doc__.splitlines()[0])
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = ap.add_subparsers(dest="verb", required=True)
+
+    def verb(name, fn, help_):
+        p = sub.add_parser(name, help=help_)
+        p.set_defaults(fn=fn)
+        p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        return p
+
+    p = verb("printers", cmd_printers, "list, discover, add, remove, alias, set or show the registered printers")
+    p.add_argument("action", nargs="?", default="list",
+                   choices=["list", "discover", "add", "remove", "default", "alias", "set", "show"])
+    p.add_argument("name", nargs="?")
+    p.add_argument("key", nargs="?")
+    p.add_argument("value", nargs="?")
+    p.add_argument("--queue")
+    p.add_argument("--model")
+    p.add_argument("--alias", action="append")
+    p.add_argument("--default", action="store_true", default=None)
+
+    p = verb("status", cmd_status, "state, ink levels and alerts, asked of the printer")
+    p.add_argument("--printer", "-p")
+    p.add_argument("--all", action="store_true", help="every registered printer")
+    p.add_argument("--cached", action="store_true", help="the print system's last reading; do not ask the printer")
+
+    p = verb("ink", cmd_ink, "what to buy (low supplies, exact codes, links); never buys")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "shops", "code", "link"])
+    p.add_argument("key", nargs="?", help="code: the supply (black, cyan, maintenance...); link: the code")
+    p.add_argument("code", nargs="?")
+    p.add_argument("--printer", "-p")
+    p.add_argument("--all-printers", action="store_true")
+    p.add_argument("--all", action="store_true", help="every supply, not only the low ones")
+    p.add_argument("--open", action="store_true", help="open the first link of each item in the browser")
+    p.add_argument("--country", help="shops: the country to shop in (fr, us, uk...)")
+    p.add_argument("--shop", action="append", help="shops: vendor, amazon, google, ebay, or NAME=URL-with-{q}")
+    p.add_argument("--part", help="code: the maker's part number")
+    p.add_argument("--url", help="link: a direct product page")
+
+    verb("jobs", cmd_jobs, "jobs waiting or printing").add_argument("--printer", "-p")
+    verb("cancel", cmd_cancel, "cancel a queued job").add_argument("job")
+
+    pp = print_parser()
+    p = sub.add_parser("print", parents=[pp], add_help=False, help="print a file (gated by the user's rules)")
+    p.set_defaults(fn=cmd_print)
+    p = sub.add_parser("offer", parents=[print_parser()], add_help=False,
+                       help="register an offer and print the one line to end a reply with")
+    p.add_argument("--session")
+    p.set_defaults(fn=cmd_offer)
+
+    p = verb("scanners", cmd_scanners, "scanners answering on the network")
+    p.add_argument("--caps", action="store_true", help="with their capabilities")
+    p = verb("scan", cmd_scan, "scan to a file (.jpg, .png, .pdf)")
+    p.add_argument("out")
+    p.add_argument("--scanner")
+    p.add_argument("--dpi", type=int, default=300)
+    p.add_argument("--color", default="RGB24", choices=["RGB24", "Grayscale8", "BlackAndWhite1"])
+    p.add_argument("--source", default="Platen", choices=["Platen", "Feeder"])
+    p.add_argument("--duplex", action="store_true")
+
+    p = verb("maintain", cmd_maintain, "maintenance: list, next, how, probe, guided, or an action (gated)")
+    p.add_argument("action", nargs="?")
+    p.add_argument("what", nargs="?")
+    p.add_argument("--printer", "-p")
+    p.add_argument("--after", help="next: the last step done")
+
+    p = verb("duplex", cmd_duplex, "manual two-sided printing: plan the steps, or split a PDF into two passes")
+    p.add_argument("action", choices=["plan", "split"])
+    p.add_argument("pdf", nargs="?")
+    p.add_argument("--pages", type=int, default=2)
+    p.add_argument("--binding", default="long", choices=["long", "short"])
+    p.add_argument("--paper-path")
+    p.add_argument("--out")
+    p.add_argument("--printer", "-p")
+
+    p = verb("manuals", cmd_manuals, "the printer's manual: list, fetch, refresh, search WORDS, show PAGE")
+    p.add_argument("action", choices=["list", "fetch", "refresh", "search", "show"])
+    p.add_argument("query", nargs="*")
+    p.add_argument("--printer", "-p")
+
+    p = verb("rules", cmd_rules, "show or change the print rules (stricter applies; looser needs the user's yes)")
+    p.add_argument("action", choices=["show", "set", "add", "remove", "add-extension", "remove-extension", "log",
+                                      "test"])
+    p.add_argument("key", nargs="?")
+    p.add_argument("value", nargs="?")
+    p.add_argument("words", nargs="*")
+    p.add_argument("--printer", "-p", help="change this printer's override instead of the shared rule")
+    p.add_argument("--because", help="the user's words")
+    p.add_argument("-n", type=int, default=20)
+
+    verb("pending", cmd_pending, "open questions waiting for the user's yes")
+    verb("approve", cmd_approve, "approve a pending question (the user's own terminal only)").add_argument("id")
+    verb("pause", cmd_pause, "pause all printing").add_argument("--session")
+    verb("resume", cmd_resume, "resume printing").add_argument("--session")
+    p = verb("ledger", cmd_ledger, "decisions, prints, maintenance and rule changes")
+    p.add_argument("-n", type=int, default=30)
+    p.add_argument("--event")
+    verb("explain", cmd_explain, "why the last print was allowed, and the change that would have stopped it")
+    verb("guard", cmd_guard, "hook entry point (reads hook JSON on stdin)")
+    p = verb("install", cmd_install, "install the hooks, skills and printer agent into a harness")
+    p.add_argument("harness", choices=["claude"])
+    p.add_argument("--scope", default="user", choices=["user", "project"])
+    p.add_argument("--dry-run", action="store_true")
+    verb("doctor", cmd_doctor, "check the installation")
+    return ap
+
+
+def main(argv=None) -> int:
+    from .guard.engine import EXIT_USAGE, Refused
+
+    ap = build_parser()
+    a = ap.parse_args(argv)
+    if a.verb == "rules" and a.action == "test":
+        a.words = [x for x in (a.key, a.value, *a.words) if x]
+    try:
+        res = a.fn(a)
+    except Refused as r:
+        print(r.sentence, file=sys.stderr if r.exit else sys.stdout)
+        return r.exit
+    except PrinterkitError as e:
+        print(f"printerkit: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    if res is not None:
+        _out(res, getattr(a, "json", False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

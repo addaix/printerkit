@@ -1,0 +1,125 @@
+"""Manual duplex (printing both sides on a one-sided printer): plan, pass files, pictures, and per-printer memory.
+
+The planner (:mod:`.planner`) and the reference (``reference.md``) come from a standalone kit; this
+module adds what a tool needs around them:
+
+- :func:`pass_files` writes the two passes as explicit PDFs (odd fronts, even backs, in the planned
+  order), so no driver option (``page-set``, ``outputorder``) and no driver quirk decides the order,
+  and the guard counts exactly the sheets of each pass.
+- :func:`image_for` maps a step id to its picture, for showing the user one step at a time.
+- :func:`load_paper_path` / :func:`save_paper_path` remember a printer's paper path once the user
+  confirmed it (by the corner-mark test), with where the values came from.
+
+>>> p = plan(ARCHETYPES['rear_feed_inkjet'], Document(5))
+>>> p.move, p.second_pass_order
+('calendar_flip', 'normal')
+>>> image_for('move_calendar_flip').name
+'move-calendar-flip.png'
+>>> pass_pages(5, p)
+([1, 3, 5], [2, 4])
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from ..util import PrinterkitError, data_dir
+from .planner import ARCHETYPES, Document, DuplexPlan, PaperPath, compose, plan
+
+HERE = Path(__file__).resolve().parent
+IMAGES = HERE / "images"
+REFERENCE = HERE / "reference.md"
+__all__ = [
+    "ARCHETYPES",
+    "Document",
+    "DuplexPlan",
+    "PaperPath",
+    "compose",
+    "image_for",
+    "load_paper_path",
+    "pass_files",
+    "pass_pages",
+    "plan",
+    "save_paper_path",
+]
+
+
+def image_for(step_id: str, *, kind: str = "steps", fmt: str = "png") -> Path:
+    """The picture for a planner step id (``move_calendar_flip`` -> ``images/steps/move-calendar-flip.png``)."""
+    path = IMAGES / kind / f"{step_id.replace('_', '-')}.{fmt}"
+    if not path.exists():
+        raise PrinterkitError(f"no image for {step_id!r} in {kind}")
+    return path
+
+
+def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
+    """Page numbers (1-based) of pass 1 and pass 2, in the order they must be sent.
+
+    The leftover blank back of an odd count is never sent; when pass 2 runs in reverse the
+    planner tells the user to set that sheet aside first, so the backs line up.
+    """
+    fronts = list(range(1, n_pages + 1, 2))
+    backs = list(range(2, n_pages + 1, 2))
+    if p.first_pass_order == "reverse":
+        fronts.reverse()
+    if p.second_pass_order == "reverse":
+        backs.reverse()
+    return fronts, backs
+
+
+def pass_files(pdf, out_dir, *, paper_path: PaperPath, binding: str = "long", first_pass_reversed: bool = False) -> dict:
+    """Write ``<stem>-pass1.pdf`` and ``<stem>-pass2.pdf`` for a manual duplex job, plus the plan."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except ImportError as e:  # pragma: no cover - pypdf is a core dependency
+        raise PrinterkitError("pypdf is needed to split the passes: pip install pypdf") from e
+    reader = PdfReader(str(pdf))
+    n = len(reader.pages)
+    p = plan(paper_path, Document(n, binding=binding), first_pass_reversed=first_pass_reversed)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for label, pages in zip(("pass1", "pass2"), pass_pages(n, p)):
+        w = PdfWriter()
+        for i in pages:
+            w.add_page(reader.pages[i - 1])
+        path = out_dir / f"{Path(pdf).stem}-{label}.pdf"
+        with open(path, "wb") as f:
+            w.write(f)
+        files[label] = {"path": str(path), "pages": pages}
+    return {"plan": asdict(p), "files": files, "images": [str(image_for(s)) for s in p.steps]}
+
+
+def _profiles_dir(env=None) -> Path:
+    return data_dir(env) / "devices"
+
+
+def save_paper_path(printer: str, paper_path: PaperPath, *, source: str, env=None) -> Path:
+    """Remember a printer's paper path. ``source``: ``user_test`` | ``manual`` | ``ipp`` | ``archetype``."""
+    d = _profiles_dir(env)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{_safe(printer)}.json"
+    prof = json.loads(path.read_text()) if path.exists() else {}
+    prof["paper_path"] = dict(asdict(paper_path), source=source)
+    path.write_text(json.dumps(prof, indent=1))
+    return path
+
+
+def load_paper_path(printer: str, *, env=None):
+    """``(PaperPath, source)`` remembered for a printer, or ``(None, None)``."""
+    path = _profiles_dir(env) / f"{_safe(printer)}.json"
+    if not path.exists():
+        return None, None
+    pp = dict(json.loads(path.read_text()).get("paper_path") or {})
+    if not pp:
+        return None, None
+    source = pp.pop("source", "")
+    return PaperPath(**pp), source
+
+
+def _safe(name: str) -> str:
+    import re
+
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name)

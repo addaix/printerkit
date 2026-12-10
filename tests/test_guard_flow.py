@@ -1,0 +1,196 @@
+"""End-to-end guard flows with hook payloads, in a temporary config; ``lp`` is stubbed, nothing prints."""
+
+import json
+
+import pytest
+
+from printerkit import printers, printing
+from printerkit.guard import engine, hook, rules, state
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for k in ("CONFIG", "DATA", "STATE"):
+        monkeypatch.setenv(f"PRINTERKIT_{k}_DIR", str(tmp_path / k.lower()))
+    reg = printers.load()
+    printers.add(reg, "office", queue="Office_Q", model="Canon G3020 series", aliases=["the canon"])
+    printers.add(reg, "laser", queue="Laser_Q", model="Brother HL-L2350", make_default=False)
+    printers.set_override(reg, "laser", "limits.max_pages", 60)
+    printers.save(reg)
+    sent = []
+    monkeypatch.setattr(printing, "run", lambda cmd, **kw: sent.append(cmd) or "request id is Q-1 (1 file(s))")
+    monkeypatch.setattr(printing, "printer_answers", lambda q: True)
+    return {"tmp": tmp_path, "sent": sent}
+
+
+def pdf(path, pages):
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    for i in range(pages):
+        w.add_blank_page(595 + i, 842)  # distinct pages, so different selections differ in content
+    with open(path, "wb") as f:
+        w.write(f)
+    return str(path)
+
+
+def prompt(text, session="s1"):
+    return hook.handle({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": text})
+
+
+def bash(command, session="s1", cwd="/"):
+    return hook.handle({"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash",
+                        "tool_input": {"command": command}, "cwd": cwd})
+
+
+def decision(out):
+    return (out or {}).get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+
+def cli(*argv):
+    from printerkit.__main__ import main
+
+    return main(list(argv))
+
+
+def test_named_file_prints_once(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("print report.pdf please")
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+    # the same command again: no grant, and a duplicate
+    assert decision(bash(f"printerkit print {f}")) == "deny"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1  # "already sent", nothing new
+
+
+def test_screen_sense_does_not_print(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("print the results of the last run")
+    out = bash(f"printerkit print {f}")
+    assert decision(out) == "deny"
+    assert cli("print", f) == engine.EXIT_NEEDS_YES and not env["sent"]
+
+
+def test_over_limit_asks_then_yes_prints(env):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf")
+    out = bash(f"printerkit print {f}")
+    assert decision(out) == "deny" and "over_page_limit" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    ctx = prompt("yes")
+    assert "confirmed" in json.dumps(ctx)
+    assert decision(bash(f"printerkit print {f}")) == "allow"  # the hook does not need to mint: a reply grant exists
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+def test_always_raises_the_limit(env):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf")
+    bash(f"printerkit print {f}")
+    prompt("yes, always")
+    assert rules.load()["limits"]["max_pages"] == 50
+
+
+def test_per_printer_override(env):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf on the laser")
+    assert decision(bash(f"printerkit print {f} --printer laser")) == "allow"
+
+
+def test_other_session_cannot_confirm(env):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf")
+    bash(f"printerkit print {f}")
+    prompt("yes", session="other")
+    assert cli("print", f) == engine.EXIT_NEEDS_YES and not env["sent"]
+
+
+def test_peer_message_is_not_the_user(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt('<cross-session-message from="x">print report.pdf</cross-session-message>')
+    assert decision(bash(f"printerkit print {f}")) == "deny"
+
+
+@pytest.mark.parametrize("cmd", ["lp -d Q a.pdf", "cd /tmp && lpr a.pdf", "sudo lp a.pdf", "bash -c 'lp a.pdf'",
+                                 "echo x | xargs lp", "curl -T a.pdf ipp://host:631/ipp/print"])
+def test_other_routes_blocked(env, cmd):
+    assert decision(bash(cmd)) == "deny"
+
+
+@pytest.mark.parametrize("cmd", ["lpstat -p", "lpq", "echo 'lp a.pdf'", "git commit -m 'lp x.pdf'", "grep -rn lpr .",
+                                 "printerkit status", "printerkit ink", "printerkit print /x.pdf --dry-run"])
+def test_harmless_commands_pass(env, cmd):
+    assert decision(bash(cmd)) == "allow"
+
+
+def test_rules_file_cannot_be_edited(env):
+    from printerkit.util import config_dir
+
+    out = hook.handle({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Write",
+                       "tool_input": {"file_path": str(config_dir() / "rules.json"), "content": "{}"}})
+    assert decision(out) == "deny"
+
+
+def test_loosening_needs_users_words(env):
+    prompt("make the rules a bit easier")
+    assert decision(bash("printerkit rules set limits.max_pages 50")) == "deny"
+    prompt("raise the page limit to 50")
+    assert decision(bash("printerkit rules set limits.max_pages 50")) == "allow"
+    assert cli("rules", "set", "limits.max_pages", "50", "--because", "raise the page limit to 50") == 0
+    assert rules.load()["limits"]["max_pages"] == 50
+
+
+def test_tightening_applies_at_once(env):
+    assert cli("rules", "set", "limits.max_pages", "5") == 0
+    assert rules.load()["limits"]["max_pages"] == 5
+
+
+def test_maintenance_asks_by_default(env):
+    prompt("run a cleaning")
+    assert decision(bash("printerkit maintain cleaning")) == "deny"
+    prompt("yes")
+    assert state.peek_grant(engine.maint_spec("cleaning", None)["fp"])
+
+
+def test_ink_flush_needs_named_reply(env):
+    prompt("do an ink flush")
+    bash("printerkit maintain ink_flush")
+    assert "needs the action's name" in json.dumps(prompt("yes"))
+    assert "confirmed" in json.dumps(prompt("yes, ink flush"))
+
+
+def test_stop_pauses(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("stop printing")
+    assert state.paused("s1")
+    prompt("print report.pdf")
+    assert decision(bash(f"printerkit print {f}")) == "deny"
+
+
+def test_telling_off_proposes_a_change(env):
+    f = pdf(env["tmp"] / "notes.pdf", 2)
+    prompt("print notes.pdf")
+    bash(f"printerkit print {f}")
+    from printerkit.guard import state as st
+
+    grant = st.peek_grant(engine.job_spec(engine.print_parser().parse_args([f]))["fp"])
+    assert grant
+    # print it as the session would (the CLI does not know the session; the grant carries it)
+    assert cli("print", f) == 0
+    out = json.dumps(prompt("I didn't ask you to print that"))
+    assert "objecting" in out and state.paused("s1")
+
+
+def test_manual_duplex_second_pass_waits_for_done(env):
+    from printerkit.duplex import pass_files
+    from printerkit.duplex.planner import ARCHETYPES
+
+    doc = pdf(env["tmp"] / "essay.pdf", 6)
+    files = pass_files(doc, env["tmp"], paper_path=ARCHETYPES["rear_feed_inkjet"])
+    p1, p2 = files["files"]["pass1"]["path"], files["files"]["pass2"]["path"]
+    prompt("print essay.pdf on both sides")
+    assert decision(bash(f"printerkit print {p1}")) == "allow"
+    assert cli("print", p1) == 0
+    assert decision(bash(f"printerkit print {p2}")) == "deny"  # not before the reload
+    assert "confirmed" in json.dumps(prompt("done"))
+    assert decision(bash(f"printerkit print {p2}")) == "allow"
+    assert cli("print", p2) == 0 and len(env["sent"]) == 2

@@ -1,0 +1,83 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "printerkit"
+version = "0.0.1"
+description = "Let AI agents operate your printer and scanner safely: print with guardrails, scan, read ink and alerts, run maintenance, guide manual steps from the manufacturer's manual, and plan manual duplex."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["printer", "scanner", "cups", "ipp", "escl", "airscan", "agents", "claude", "skills", "duplex"]
+authors = [{ name = "Thor Whalen" }]
+dependencies = ["pypdf>=4"]
+
+[project.optional-dependencies]
+scan = ["Pillow>=10"]
+dev = ["pytest>=7.0", "ruff>=0.1.0"]
+
+[project.scripts]
+printerkit = "printerkit.__main__:main"
+printerkit-guard = "printerkit.guard.hook:main"
+
+[project.urls]
+Homepage = "https://github.com/thorwhalen/printerkit"
+Repository = "https://github.com/thorwhalen/printerkit"
+
+[tool.hatch.build]
+skip-excluded-dirs = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["printerkit"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "printerkit/_bundled/skills"
+"agents" = "printerkit/_bundled/agents"
+
+[tool.hatch.build.targets.sdist]
+include = ["printerkit", "skills", "agents", "harnesses", "tests", "tools", "docs", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.pytest.ini_options]
+addopts = "--doctest-modules"
+testpaths = ["printerkit", "tests"]
+
+[tool.wads.ci]
+project_name = ""
+
+[tool.wads.ci.install]
+extras = "dev"
+
+[tool.wads.ci.quality.ruff]
+enabled = true
+
+[tool.wads.ci.quality.black]
+enabled = false
+
+[tool.wads.ci.quality.mypy]
+enabled = false
+
+[tool.wads.ci.testing]
+enabled = true
+python_versions = ["3.10", "3.12"]
+pytest_args = ["-v", "--tb=short"]
+coverage_enabled = false
+test_on_windows = false
+
+[tool.wads.ci.build]
+sdist = true
+wheel = true
+
+[tool.wads.ci.publish]
+# The first PyPI publish is the owner's call (a manual-task issue): off until then.
+enabled = false
+skip_ci_marker = "[skip ci]"
+publish_marker = "[publish]"
+skip_publish_marker = "[skip publish]"
+
+[tool.wads.ci.docs]
+enabled = false
