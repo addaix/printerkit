@@ -435,10 +435,19 @@ def cmd_install(a):
     return install(a.harness, dry_run=a.dry_run, scope=a.scope)
 
 
+def cmd_uninstall(a):
+    from .install import uninstall
+
+    return uninstall(a.harness, dry_run=a.dry_run, scope=a.scope)
+
+
 def cmd_doctor(a):
     from .install import doctor
 
-    return doctor()
+    lines = doctor()
+    print("\n".join(lines))
+    if any(line.startswith("!!") for line in lines):
+        raise SystemExit(1)  # the catalogue's "is it installed" check reads this exit status
 
 
 # ------------------------------------------------------------------ parser
@@ -559,7 +568,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("harness", choices=["claude"])
     p.add_argument("--scope", default="user", choices=["user", "project"])
     p.add_argument("--dry-run", action="store_true")
-    verb("doctor", cmd_doctor, "check the installation")
+    p = verb("uninstall", cmd_uninstall, "remove the hooks and links `install` made (keeps printers, rules, data)")
+    p.add_argument("harness", choices=["claude"])
+    p.add_argument("--scope", default="user", choices=["user", "project"])
+    p.add_argument("--dry-run", action="store_true")
+    verb("doctor", cmd_doctor, "check the installation (exit 1 when something is missing)")
     return ap
 
 

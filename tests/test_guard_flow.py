@@ -227,3 +227,18 @@ def test_manual_duplex_second_pass_waits_for_done(env):
     assert "confirmed" in json.dumps(prompt("done"))
     assert decision(bash(f"printerkit print {p2}")) == "allow"
     assert cli("print", p2) == 0 and len(env["sent"]) == 2
+
+
+def test_install_then_uninstall_roundtrip(tmp_path, monkeypatch):
+    from printerkit import install
+
+    monkeypatch.setattr(install.Path, "home", classmethod(lambda cls: tmp_path))
+    assert not install.is_installed()
+    install.install("claude", dry_run=False)
+    assert install.is_installed()
+    settings = json.loads((tmp_path / ".claude" / "settings.json").read_text())
+    assert settings["hooks"]["PreToolUse"] and settings["hooks"]["UserPromptSubmit"]
+    rep = install.uninstall("claude", dry_run=False)
+    assert rep["hook_removals"] and rep["unlink"]
+    assert not install.is_installed()
+    assert not [p for p in (tmp_path / ".claude" / "skills").iterdir()]
