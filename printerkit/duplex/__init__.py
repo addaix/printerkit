@@ -46,8 +46,16 @@ __all__ = [
 ]
 
 
-def image_for(step_id: str, *, kind: str = "steps", fmt: str = "png") -> Path:
-    """The picture for a planner step id (``move_calendar_flip`` -> ``images/steps/move-calendar-flip.png``)."""
+def image_for(step_id: str, *, kind: str = "steps", fmt: str = "png", after: str = "") -> Path:
+    """The picture for a planner step id (``move_calendar_flip`` -> ``images/steps/move-calendar-flip.png``).
+
+    ``after`` is the id of the step just before (``move_calendar_flip``): the loading picture shows the sheet as that
+    move left it, so ``load_upright_tray`` after ``move_calendar_flip`` prefers ``load-upright-tray-after-calendar-flip``.
+    """
+    if after.startswith("move_"):
+        specific = IMAGES / kind / f"{step_id.replace('_', '-')}-after-{after[5:].replace('_', '-')}.{fmt}"
+        if specific.exists():
+            return specific
     path = IMAGES / kind / f"{step_id.replace('_', '-')}.{fmt}"
     if not path.exists():
         raise PrinterkitError(f"no image for {step_id!r} in {kind}")
@@ -91,7 +99,7 @@ def pass_files(
         with open(path, "wb") as f:
             w.write(f)
         files[label] = {"path": str(path), "pages": pages}
-    return {"plan": asdict(p), "files": files, "images": [str(image_for(s)) for s in p.steps]}
+    return {"plan": asdict(p), "files": files, "images": [str(image_for(s, after=(p.steps[i - 1] if i else ""))) for i, s in enumerate(p.steps)]}
 
 
 def _profiles_dir(env=None) -> Path:

@@ -301,7 +301,11 @@ def cmd_duplex(a):
             "first_pass": pl.first_pass_order,
             "second_pass": pl.second_pass_order,
             "odd": pl.odd_page_handling,
-            "images": [str(duplex.image_for(s)) for s in pl.steps if _exists(duplex, s)],
+            "images": [
+                str(duplex.image_for(s, after=(pl.steps[i - 1] if i else "")))
+                for i, s in enumerate(pl.steps)
+                if _exists(duplex, s)
+            ],
         }
     if a.action == "split":
         return duplex.pass_files(a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding)
