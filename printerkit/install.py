@@ -92,6 +92,55 @@ def install(harness: str, *, dry_run: bool = True, scope: str = "user") -> dict:
     return report
 
 
+def uninstall(harness: str, *, dry_run: bool = True, scope: str = "user") -> dict:
+    """Undo :func:`install`: remove printerkit's hook entries and the links that point into printerkit.
+
+    Leaves the user's printers, rules, ledger and manuals in place (they are data, not the installation).
+    """
+    if harness != "claude":
+        raise ValueError("only 'claude' is automated so far")
+    home = _claude_home(scope)
+    sp = home / "settings.json"
+    settings = json.loads(sp.read_text()) if sp.exists() else {}
+    cmd = hook_command()
+    removed = []
+    for event, entries in list(settings.get("hooks", {}).items()):
+        kept = []
+        for e in entries:
+            hooks = [
+                h
+                for h in e.get("hooks", [])
+                if "printerkit.guard.hook" not in str(h.get("command", "")) and h.get("command") != cmd
+            ]
+            if len(hooks) != len(e.get("hooks", [])):
+                removed.append(f"hook {event}")
+            if hooks:
+                kept.append(dict(e, hooks=hooks))
+        settings["hooks"][event] = kept
+    links = []
+    for kind in ("skills", "agents"):
+        src_dir = bundled_dir(kind)
+        for src in sorted(src_dir.iterdir()):
+            dst = home / kind / src.name
+            if dst.is_symlink() and os.path.realpath(dst) == str(src.resolve()):
+                links.append(str(dst))
+    report = {"settings": str(sp), "hook_removals": removed, "unlink": links, "dry_run": dry_run}
+    if dry_run:
+        return report
+    if removed:
+        shutil.copy2(sp, sp.with_name(f"settings.json.bak-printerkit-{time.strftime('%Y%m%d%H%M%S')}"))
+        sp.write_text(json.dumps(settings, indent=2) + "\n")
+    for link in links:
+        os.unlink(link)  # a symlink this installer made; the target stays
+    return report
+
+
+def is_installed(scope: str = "user") -> bool:
+    """True when the hooks and every link are in place (the catalogue's "is it installed" check)."""
+    plan = plan_claude(scope)
+    return not plan["changes"] and not plan["links"]
+
+
 def _canary(payload: dict) -> dict:
     p = subprocess.run(
         [sys.executable, "-m", "printerkit.guard.hook"],
