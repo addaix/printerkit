@@ -22,8 +22,8 @@ printerkit = "printerkit.__main__:main"
 printerkit-guard = "printerkit.guard.hook:main"
 
 [project.urls]
-Homepage = "https://github.com/thorwhalen/printerkit"
-Repository = "https://github.com/thorwhalen/printerkit"
+Homepage = "https://github.com/addaix/printerkit"
+Repository = "https://github.com/addaix/printerkit"
 
 [tool.hatch.build]
 skip-excluded-dirs = true

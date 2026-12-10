@@ -39,7 +39,7 @@ What a hook cannot see (a print dialog clicked by a GUI-driving tool, a compiled
 ## Agent harnesses
 
 - **Claude Code**: `printerkit install claude` registers the guard on `UserPromptSubmit` and `PreToolUse`, links the skills (`printerkit`, `printerkit-maintenance`, `printerkit-duplex`, `printerkit-manuals`, `printerkit-rules`) and the `printer` subagent. `printerkit doctor` checks the result.
-- **Skills only** (any harness that reads Agent Skills): `gh skill install thorwhalen/printerkit`.
+- **Skills only** (any harness that reads Agent Skills): `gh skill install addaix/printerkit`.
 - Without a hook, the CLI still refuses every gated action unless the yes is typed in a real terminal.
 
 ## Requirements

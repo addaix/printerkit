@@ -33,7 +33,7 @@ from pathlib import Path
 
 from ..util import PrinterkitError, data_dir
 
-USER_AGENT = "printerkit (manual mirror; +https://github.com/thorwhalen/printerkit)"
+USER_AGENT = "printerkit (manual mirror; +https://github.com/addaix/printerkit)"
 CANON_ROOT = "https://ij.manual.canon/ij/webmanual/"
 DEFAULT_DELAY = 0.3  # seconds between requests: be polite to the manufacturer's server
 MAX_FILES = 5000
