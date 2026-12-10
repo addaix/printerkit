@@ -36,7 +36,8 @@ packages = ["printerkit"]
 "agents" = "printerkit/_bundled/agents"
 
 [tool.hatch.build.targets.sdist]
-include = ["printerkit", "skills", "agents", "harnesses", "tests", "tools", "docs", "README.md", "LICENSE", "pyproject.toml"]
+include = ["/printerkit", "/skills", "/agents", "/tests", "/tools", "/docs", "/README.md", "/LICENSE", "/pyproject.toml"]
+exclude = ["/.claude"]
 
 [tool.ruff]
 line-length = 120
