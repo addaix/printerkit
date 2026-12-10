@@ -217,12 +217,10 @@ def c_eight_reloads():
     return svg(980, 600, b, "Reloading = 3 yes/no choices → 2 × 2 × 2 = 8 ways, only 1 right")
 
 
-def pose(cx, top, which, w=80, h=112, label="1", upside_down=False):
+def pose(cx, top, which, w=80, h=112, label="1"):
     """Sheet with a readable '1' + header bar, in one of the 4 poses."""
     x, y = cx - w / 2, top
     tf = {"keep": "", "book_flip": "scale(-1 1)", "calendar_flip": "scale(1 -1)", "spin_180": "rotate(180)"}[which]
-    if upside_down and which == "calendar_flip":
-        tf = "rotate(180)"  # steps: show the printed side upside down (a mirrored 5 reads like a 2)
     back = which in ("book_flip", "calendar_flip")
     b = page(x, y, w, h, label, back=back, tf=tf, label_size=46)
     my = y + h / 2
@@ -647,7 +645,7 @@ def s_hold_readable():
 
 
 def s_move(m):
-    art = pose(180, 60, m, 100, 140, label="5", upside_down=True)
+    art = pose(180, 60, m, 100, 140, label="1" if m in ("book_flip", "calendar_flip") else "5")  # a flip reverses the pile: page 1 ends on top
     title = {
         "keep": "Don’t flip it",
         "book_flip": "Flip it like a book page",
@@ -673,12 +671,12 @@ def s_move(m):
 
 def s_load_upright(move=None):
     """The sheet as the user sees it when loading: blank side toward them, the printed side faintly through the
-    paper exactly as the move left it (calendar flip: upside down, top bar at the bottom; book flip: mirrored left-right)."""
-    ghost = {"calendar_flip": "rotate(180)", "book_flip": "scale(-1 1)"}.get(move)
+    paper exactly as the move left it (calendar flip: top bar at the bottom; book flip: mirrored left-right); the flip reversed the pile, so page 1 is on top."""
+    ghost = {"calendar_flip": "scale(1 -1)", "book_flip": "scale(-1 1)"}.get(move)
     if ghost is None:
         art = sheet(130, 20, 100, 140, BACK)
     else:
-        art = page(130, 20, 100, 140, "5", back=True, tf=ghost, label_size=48)
+        art = page(130, 20, 100, 140, "1", back=True, tf=ghost, label_size=48)  # the flip put page 1 on top
         art += lines(240, 86, ["printed side,", "facing away"], 12, MUTED, 16)
     art += arrow(180, 168, 180, 206, BLUE, 3)
     art += f'<rect x="40" y="214" width="280" height="44" rx="8" fill="#fff" stroke="{INK}" stroke-width="1.6"/>'
