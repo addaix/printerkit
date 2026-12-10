@@ -325,6 +325,8 @@ def cmd_manuals(a):
         return manuals.stored()
     if a.action == "refresh":
         return manuals.refresh_all()
+    if a.action == "check":
+        return [manuals.quick_check(m["vendor"], m["model"]) for m in manuals.stored()]
     p = _profile(a.printer) if a.printer or a.action != "show" else {}
     model = p.get("manual_model") or p.get("model", "")
     if a.action == "fetch":
@@ -333,7 +335,13 @@ def cmd_manuals(a):
         return manuals.search(p.get("vendor", ""), model, " ".join(a.query))
     if a.action == "show":
         return manuals.show(a.query[0])
-    raise PrinterkitError("manuals: list, fetch, refresh, search or show")
+    raise PrinterkitError("manuals: list, check, fetch, refresh, search or show")
+
+
+def cmd_updates(a):
+    from . import updates
+
+    return updates.check()
 
 
 # ------------------------------------------------------------------ rules and the guard
@@ -541,8 +549,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out")
     p.add_argument("--printer", "-p")
 
-    p = verb("manuals", cmd_manuals, "the printer's manual: list, fetch, refresh, search WORDS, show PAGE")
-    p.add_argument("action", choices=["list", "fetch", "refresh", "search", "show"])
+    p = verb(
+        "manuals",
+        cmd_manuals,
+        "the printer's manual: list, check (contents pages only), fetch, refresh (full re-crawl), search WORDS, show PAGE",
+    )
+    p.add_argument("action", choices=["list", "check", "fetch", "refresh", "search", "show"])
     p.add_argument("query", nargs="*")
     p.add_argument("--printer", "-p")
 
@@ -574,6 +586,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("harness", choices=["claude"])
     p.add_argument("--scope", default="user", choices=["user", "project"])
     p.add_argument("--dry-run", action="store_true")
+    p = verb(
+        "updates",
+        cmd_updates,
+        "weekly look for updates: firmware changes and the manual's contents pages; marks a manual stale, downloads nothing",
+    )
     verb("doctor", cmd_doctor, "check the installation (exit 1 when something is missing)")
     return ap
 

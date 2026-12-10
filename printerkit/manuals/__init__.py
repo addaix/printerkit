@@ -289,6 +289,61 @@ def show(page_path) -> dict:
     return {"title": title, "text": text, "images": imgs, "path": str(p)}
 
 
+def contents_urls(man: dict) -> list[str]:
+    """The pages whose change means the manual changed: the contents pages (Canon) or the listed documents."""
+    if man.get("source") == "canon-ij":
+        return canon_seed_urls(man["model"], lang=man.get("lang", "EN"))
+    return list(man.get("urls") or [])
+
+
+def quick_check(vendor: str, model: str, *, env=None, delay: float = DEFAULT_DELAY) -> dict:
+    """Did the manual change? Asks only about its contents pages (a handful of requests) and downloads nothing.
+
+    A change does not trigger a download: it marks the stored manual ``stale`` (with why and when), and
+    :func:`fetch` clears the mark. Re-crawl when a problem needs the manual, not on a schedule.
+    """
+    d = manual_dir(vendor, model, env=env)
+    man_path = d / "manifest.json"
+    if not man_path.exists():
+        return {"model": f"{vendor} {model}", "stored": False, "changed": [], "why": "not fetched yet"}
+    man = json.loads(man_path.read_text())
+    files = man.get("files", {})
+    changed, failed = [], []
+    for url in contents_urls(man):
+        old = files.get(url, {})
+        status, body, _ = _get(url, etag=old.get("etag"), modified=old.get("last_modified"))
+        if status == 304 or (status == 200 and hashlib.sha256(body).hexdigest() == old.get("sha256")):
+            pass
+        elif status == 200:
+            changed.append(url)
+        else:
+            failed.append(url)
+        time.sleep(delay)
+    if changed:
+        mark_stale(vendor, model, f"{len(changed)} contents page(s) changed", env=env)
+    man = json.loads(man_path.read_text())
+    return {
+        "model": f"{vendor} {model}",
+        "asked": len(contents_urls(man)),
+        "changed": changed,
+        "failed": failed,
+        "last_full_refresh": man.get("fetched"),
+        "stale": man.get("stale"),
+    }
+
+
+def mark_stale(vendor: str, model: str, why: str, *, env=None) -> None:
+    """Note that the stored manual may be out of date (kept until the next :func:`fetch`)."""
+    man_path = manual_dir(vendor, model, env=env) / "manifest.json"
+    if not man_path.exists():
+        return
+    man = json.loads(man_path.read_text())
+    man.setdefault("stale", {"since": _now(), "why": []})
+    if why not in man["stale"]["why"]:
+        man["stale"]["why"].append(why)
+    man_path.write_text(json.dumps(man, indent=1))
+
+
 def stored() -> list[dict]:
     """Every manual on this machine, with when it was last fetched and what last changed."""
     out = []
@@ -299,6 +354,7 @@ def stored() -> list[dict]:
                 "vendor": m.get("vendor"),
                 "model": m.get("model"),
                 "fetched": m.get("fetched"),
+                "stale": m.get("stale"),
                 "files": sum(1 for v in m.get("files", {}).values() if "sha256" in v),
                 "last_change": (m.get("last_change") or {}).get("files")
                 and {k: len(m["last_change"][k]) for k in ("added", "changed", "removed")},

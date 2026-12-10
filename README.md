@@ -17,7 +17,7 @@ printerkit install claude           # hooks, skills and the `printer` agent for 
 - **Status and ink**, read from the printer itself over IPP, with the print system's cached reading as a fallback when the printer is off.
 - **Buying ink, without buying.** `printerkit ink` lists the low supplies with the exact product code for your printer (the same model takes different bottles in different regions, so the code comes from the printer or its manual, not a fixed table), then direct product links when one is known, or searches at your preferred shops. It never orders anything; the checkout is yours. Set your shops once: `printerkit ink shops --country fr --shop vendor --shop amazon`.
 - **Maintenance with the manual's ladder**: nozzle check, cleaning (at most twice), deep cleaning, the 24-hour wait, ink flush. Ink-using actions always need your yes. Direct start through the printer's web page on Canon models; otherwise guided (the page to open and the exact path to click).
-- **Manuals**: `printerkit manuals fetch` mirrors the online manual locally, `search` finds the page, `show` returns its words and pictures to quote verbatim; `refresh` checks for updates.
+- **Manuals**: `printerkit manuals fetch` mirrors the online manual locally, `search` finds the page, `show` returns its words and pictures to quote verbatim; `printerkit updates` is the cheap weekly check (contents pages and firmware; it marks a manual stale and downloads nothing), and `manuals refresh` re-downloads a manual when a problem calls for it.
 - **Manual two-sided printing** on one-sided printers: how to turn the stack for your printer's paper path, and the two passes as files.
 - **Scanning** over eSCL (AirScan), from the glass or the feeder, to JPEG, PNG or PDF.
 
