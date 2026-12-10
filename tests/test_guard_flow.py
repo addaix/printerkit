@@ -242,3 +242,12 @@ def test_install_then_uninstall_roundtrip(tmp_path, monkeypatch):
     assert rep["hook_removals"] and rep["unlink"]
     assert not install.is_installed()
     assert not [p for p in (tmp_path / ".claude" / "skills").iterdir()]
+
+
+def test_records_print_as_json(capsys):
+    from printerkit.__main__ import _out
+
+    _out([{"changed_any": False}], False)
+    assert json.loads(capsys.readouterr().out) == [{"changed_any": False}]
+    _out(["a", "b"], False)
+    assert capsys.readouterr().out == "a\nb\n"

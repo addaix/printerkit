@@ -16,7 +16,9 @@ from .util import PrinterkitError
 
 
 def _out(obj, as_json: bool):
-    if as_json or not isinstance(obj, (str, list)):
+    """Print text as text and anything structured as JSON (a list of lines is text; a list of records is JSON)."""
+    lines = isinstance(obj, list) and all(isinstance(x, str) for x in obj)
+    if as_json or not (isinstance(obj, str) or lines):
         print(json.dumps(obj, indent=1, ensure_ascii=False, default=str))
     elif isinstance(obj, list):
         print("\n".join(map(str, obj)))
