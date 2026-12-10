@@ -14,6 +14,7 @@ INK, MUTED, BLUE, ORANGE = "#1C1C1E", "#5B5850", "#1D4ED8", "#C2410C"
 BACK, GRAY, TINT, BTINT, OTINT = "#F1EFEA", "#8A867C", "#F6F4EE", "#E8EEFC", "#FBEDE6"
 FONT = "Inter, 'DejaVu Sans', Arial, sans-serif"
 SYM = "'DejaVu Sans', sans-serif"
+FOOT = "#B8B3A7"  # the thin footer line of a page
 
 
 # ---------- primitives ----------------------------------------------------------
@@ -92,8 +93,9 @@ def mark(x, y, ok=True, size=24):
     return t(x, y, "✓" if ok else "✗", size, 700, "middle", BLUE if ok else ORANGE, SYM)
 
 
-def page(x, y, w, h, label="1", back=False, tf="", label_size=None, opacity=None, bar=True):
-    """A page with a header bar (top) and a big number: orientation is readable."""
+def page(x, y, w, h, label="1", back=False, tf="", label_size=None, opacity=None, bar=True, foot=True):
+    """A page: thick header bar (top), big number, thin footer line (bottom). One component, used everywhere,
+    so "which end is the top" reads the same in every picture: thick bar = top, thin line = bottom."""
     cx, cy = x + w / 2, y + h / 2
     ls = label_size or int(h * 0.38)
     op = opacity if opacity is not None else (0.4 if back else 1)
@@ -101,6 +103,8 @@ def page(x, y, w, h, label="1", back=False, tf="", label_size=None, opacity=None
     inner = ""
     if bar:
         inner += f'<rect x="{-w / 2 + w * 0.14:.1f}" y="{-h / 2 + h * 0.1:.1f}" width="{w * 0.72:.1f}" height="{h * 0.08:.1f}" rx="2" fill="{INK}"/>'
+    if foot:
+        inner += f'<rect x="{-w / 2 + w * 0.14:.1f}" y="{h * 0.33:.1f}" width="{w * 0.72:.1f}" height="{max(2.0, h * 0.025):.1f}" rx="1" fill="{FOOT}"/>'
     inner += (
         f'<text x="0" y="{ls * 0.36 + h * 0.06:.1f}" font-size="{ls}" font-weight="700" text-anchor="middle" '
         f'fill="{INK}" font-family="{FONT}">{escape(label)}</text>'
@@ -213,12 +217,14 @@ def c_eight_reloads():
     return svg(980, 600, b, "Reloading = 3 yes/no choices → 2 × 2 × 2 = 8 ways, only 1 right")
 
 
-def pose(cx, top, which, w=80, h=112):
+def pose(cx, top, which, w=80, h=112, label="1", upside_down=False):
     """Sheet with a readable '1' + header bar, in one of the 4 poses."""
     x, y = cx - w / 2, top
     tf = {"keep": "", "book_flip": "scale(-1 1)", "calendar_flip": "scale(1 -1)", "spin_180": "rotate(180)"}[which]
+    if upside_down and which == "calendar_flip":
+        tf = "rotate(180)"  # steps: show the printed side upside down (a mirrored 5 reads like a 2)
     back = which in ("book_flip", "calendar_flip")
-    b = page(x, y, w, h, "1", back=back, tf=tf, label_size=46)
+    b = page(x, y, w, h, label, back=back, tf=tf, label_size=46)
     my = y + h / 2
     if which == "book_flip":
         b += dashed(cx, y - 12, cx, y + h + 12) + qarrow(cx - 26, y - 6, cx, y - 26, cx + 26, y - 6)
@@ -611,11 +617,8 @@ def step(title, caps, art):
 def s_print_odd(rev=False):
     art = sheet(110, 70, 70, 98) + sheet(130, 54, 70, 98) + sheet(150, 38, 70, 98)
     top = "1" if rev else "5"
-    art += (
-        glyph(185, 92, top, 40)
-        + t(115, 90, "1" if not rev else "5", 13, 700, "start", MUTED)
-        + t(135, 74, "3", 13, 700, "start", MUTED)
-    )
+    art += page(150, 38, 70, 98, top, label_size=36)
+    art += t(115, 90, "1" if not rev else "5", 13, 700, "start", MUTED) + t(135, 74, "3", 13, 700, "start", MUTED)
     art += t(180, 220, "pages 1, 3, 5…", 15, 400, "middle", MUTED)
     return step(
         "Print the odd pages",
@@ -630,7 +633,6 @@ def s_print_odd(rev=False):
 
 def s_hold_readable():
     art = page(130, 30, 100, 140, "5", label_size=48)
-    art += ink_lines(146, 150, 68, 1)
     art += f'<circle cx="180" cy="232" r="14" fill="none" stroke="{INK}" stroke-width="2"/><circle cx="175" cy="229" r="2" fill="{INK}"/><circle cx="185" cy="229" r="2" fill="{INK}"/>'
     art += arrow(180, 214, 180, 182, INK)
     return step(
@@ -645,7 +647,7 @@ def s_hold_readable():
 
 
 def s_move(m):
-    art = pose(180, 60, m, 100, 140)
+    art = pose(180, 60, m, 100, 140, label="5", upside_down=True)
     title = {
         "keep": "Don’t flip it",
         "book_flip": "Flip it like a book page",
@@ -669,8 +671,16 @@ def s_move(m):
     return step(title, caps, art)
 
 
-def s_load_upright():
-    art = sheet(130, 20, 100, 140, BACK) + arrow(180, 168, 180, 206, BLUE, 3)
+def s_load_upright(move=None):
+    """The sheet as the user sees it when loading: blank side toward them, the printed side faintly through the
+    paper exactly as the move left it (calendar flip: upside down, top bar at the bottom; book flip: mirrored left-right)."""
+    ghost = {"calendar_flip": "rotate(180)", "book_flip": "scale(-1 1)"}.get(move)
+    if ghost is None:
+        art = sheet(130, 20, 100, 140, BACK)
+    else:
+        art = page(130, 20, 100, 140, "5", back=True, tf=ghost, label_size=48)
+        art += lines(240, 86, ["printed side,", "facing away"], 12, MUTED, 16)
+    art += arrow(180, 168, 180, 206, BLUE, 3)
     art += f'<rect x="40" y="214" width="280" height="44" rx="8" fill="#fff" stroke="{INK}" stroke-width="1.6"/>'
     art += f'<path d="M120 214 L240 214" stroke="{BLUE}" stroke-width="5" stroke-linecap="round"/>'
     return step(
@@ -710,7 +720,7 @@ def s_print_even(rev=False):
 
 
 def s_remove_after():
-    art = sheet(130, 30, 100, 140) + glyph(180, 100, "5", 48) + arrow(240, 100, 300, 100, BLUE, 3)
+    art = page(130, 30, 100, 140, "5", label_size=48) + arrow(240, 100, 300, 100, BLUE, 3)
     art += t(180, 210, "last page, empty back", 14, 400, "middle", MUTED)
     return step(
         "Take out the leftover sheet",
@@ -721,7 +731,7 @@ def s_remove_after():
 
 def s_set_aside_before():
     art = sheet(80, 30, 100, 140, BACK) + qarrow(190, 90, 230, 60, 270, 100, ORANGE)
-    art += sheet(250, 110, 70, 98) + glyph(285, 160, "5", 34)
+    art += page(250, 110, 70, 98, "5", label_size=34)
     return step(
         "First set aside the last sheet",
         [
@@ -770,7 +780,8 @@ def recipe(title, subtitle, steps):
     ]
     for i, sid in enumerate(steps):
         x = 30 + i * 380
-        inner = STEP_FUNCS[sid]()
+        prev = steps[i - 1] if i else ""
+        inner = s_load_upright(prev[5:]) if sid == "load_upright_tray" and prev.startswith("move_") else STEP_FUNCS[sid]()
         parts.append(inner.replace('<svg xmlns="http://www.w3.org/2000/svg" ', f'<svg x="{x}" y="120" ', 1))
         parts.append(
             f'<circle cx="{x + 330}" cy="150" r="18" fill="{INK}"/>' + t(x + 330, 157, i + 1, 18, 700, "middle", "#fff")
@@ -822,6 +833,8 @@ def main():
         save(rel, fn())
     for sid, fn in STEP_FUNCS.items():
         save("steps/" + sid.replace("_", "-"), fn())
+    for mv in ("calendar_flip", "book_flip"):  # the tray picture depends on how the sheet was just moved
+        save(f"steps/load-upright-tray-after-{mv.replace('_', '-')}", s_load_upright(mv))
     for key, (title, sub) in RECIPES.items():
         arche = ARCHETYPES[key.replace("-", "_")]
         p = plan(arche, Document(5))
