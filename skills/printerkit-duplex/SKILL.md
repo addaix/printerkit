@@ -5,6 +5,10 @@ description: Print both sides of the paper on a one-sided printer (manual duplex
 
 # printerkit-duplex
 
+**When to show the pictures (the user's standing preference).** "Help me print this double-sided / two-sided / duplex" means *assist me*: show the step pictures **inline in the chat** with `SendUserFile` (`display: "render"`, one call with the step images in order), not only as a link, and walk through the steps in words too. "Print this two-sided" (no "help me") gets the words, plus one question: "Want the pictures for the steps?". Whenever the user asks for images, put them inline; a link is an extra, never a substitute.
+
+**Make the first pass printable in one word.** After you split the file, end that reply with `printerkit offer PASS1.pdf` (the guard lets a later "print" or "go" send an offered file; it refuses "these" or "them" for a file that was never offered). Offer pass 2 the same way after the user's "done". Do not retry a refused print.
+
 The full method, with the reasoning, the symptom table and the image catalogue, is in [reference.md](reference.md). The short path:
 
 1. **Does the printer duplex by itself?** `printerkit status` and the IPP `sides-supported` say so; if it does, print with `--sides two-sided-long-edge` and stop here.
