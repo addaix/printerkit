@@ -73,7 +73,7 @@ sdist = true
 wheel = true
 
 [tool.wads.ci.publish]
-# The first PyPI publish is the owner's call (a manual-task issue): off until then.
+# The first PyPI publish is a deliberate manual step: off until then.
 enabled = false
 skip_ci_marker = "[skip ci]"
 publish_marker = "[publish]"
