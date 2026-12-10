@@ -99,9 +99,20 @@ def page_count_of_range(n_pages: int | None, page_ranges: str | None) -> int | N
     return len(sel)
 
 
-def lp_command(path, *, queue: str, copies: int = 1, media: str | None = "A4", fit: bool = False,
-               page_set: str | None = None, page_ranges: str | None = None, order: str | None = None,
-               sides: str | None = None, color: str | None = None, extra: dict | None = None) -> list[str]:
+def lp_command(
+    path,
+    *,
+    queue: str,
+    copies: int = 1,
+    media: str | None = "A4",
+    fit: bool = False,
+    page_set: str | None = None,
+    page_ranges: str | None = None,
+    order: str | None = None,
+    sides: str | None = None,
+    color: str | None = None,
+    extra: dict | None = None,
+) -> list[str]:
     """The exact ``lp`` command. ``print-scaling=none`` (100%) is the default; ``fit=True`` lets CUPS shrink to the page.
 
     ``page_set`` is ``odd``/``even`` (manual duplex), ``order`` is ``normal``/``reverse``, ``sides`` is
@@ -136,9 +147,19 @@ def lp_command_for(job: dict) -> list[str]:
     extra = dict(o.split("=", 1) for o in job.get("options", []) if "=" in o)
     if job.get("nup", 1) > 1:
         extra["number-up"] = str(job["nup"])
-    return lp_command(job["path"], queue=job["queue"], copies=job["copies"], media=job.get("media"),
-                      fit=job.get("fit", False), page_set=job.get("page_set"), page_ranges=job.get("page_ranges"),
-                      order=job.get("order"), sides=job.get("sides"), color=job.get("color"), extra=extra)
+    return lp_command(
+        job["path"],
+        queue=job["queue"],
+        copies=job["copies"],
+        media=job.get("media"),
+        fit=job.get("fit", False),
+        page_set=job.get("page_set"),
+        page_ranges=job.get("page_ranges"),
+        order=job.get("order"),
+        sides=job.get("sides"),
+        color=job.get("color"),
+        extra=extra,
+    )
 
 
 def submit(job: dict, *, permit: dict, env=None) -> dict:
@@ -173,8 +194,14 @@ def jobs(queue: str | None = None) -> list[dict]:
     for line in out.splitlines():
         f = line.split()
         if f:
-            rows.append({"job": f[0], "user": f[1] if len(f) > 1 else "", "bytes": f[2] if len(f) > 2 else "",
-                         "since": " ".join(f[3:])})
+            rows.append(
+                {
+                    "job": f[0],
+                    "user": f[1] if len(f) > 1 else "",
+                    "bytes": f[2] if len(f) > 2 else "",
+                    "since": " ".join(f[3:]),
+                }
+            )
     return rows
 
 

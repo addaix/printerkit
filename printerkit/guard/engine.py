@@ -36,12 +36,27 @@ from . import state
 from .classify import Ctx, Job, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
-MAINT_TIERS = {"nozzle_check": 1, "test_page": 1, "head_alignment": 1, "alignment": 1, "roller_cleaning": 1,
-               "bottom_plate_cleaning": 1, "cleaning": 2, "deep_cleaning": 3, "ink_flush": 4,
-               "firmware_update": 4, "factory_reset": 4}
-MAINT_NAMES = {"nozzle_check": ("nozzle check", "vérification des buses"), "cleaning": ("cleaning", "nettoyage"),
-               "deep_cleaning": ("deep cleaning", "nettoyage en profondeur"), "ink_flush": ("ink flush", "purge"),
-               "head_alignment": ("head alignment", "alignement des têtes"), "test_page": ("test page", "page de test")}
+MAINT_TIERS = {
+    "nozzle_check": 1,
+    "test_page": 1,
+    "head_alignment": 1,
+    "alignment": 1,
+    "roller_cleaning": 1,
+    "bottom_plate_cleaning": 1,
+    "cleaning": 2,
+    "deep_cleaning": 3,
+    "ink_flush": 4,
+    "firmware_update": 4,
+    "factory_reset": 4,
+}
+MAINT_NAMES = {
+    "nozzle_check": ("nozzle check", "vérification des buses"),
+    "cleaning": ("cleaning", "nettoyage"),
+    "deep_cleaning": ("deep cleaning", "nettoyage en profondeur"),
+    "ink_flush": ("ink flush", "purge"),
+    "head_alignment": ("head alignment", "alignement des têtes"),
+    "test_page": ("test page", "page de test"),
+}
 LIMIT_STEPS = (25, 30, 40, 50, 75, 100, 150, 200, 300, 500)
 
 
@@ -105,20 +120,51 @@ def job_spec(ns, *, cwd: str | None = None, env=None) -> dict:
     if pages is not None and ns.nup and ns.nup > 1:
         pages = -(-pages // ns.nup)
     options = sorted(ns.options or [])
-    job = {"kind": "print", "path": str(path), "file": path.name, "file_sha": file_digest(path), "queue": queue,
-           "printer": prof["name"] if prof else queue, "copies": max(1, ns.copies), "page_ranges": ns.page_ranges,
-           "page_set": ns.page_set, "sides": ns.sides, "nup": ns.nup, "media": ns.media, "fit": ns.fit,
-           "color": ns.color, "order": ns.order, "options": options, "pages": pages}
+    job = {
+        "kind": "print",
+        "path": str(path),
+        "file": path.name,
+        "file_sha": file_digest(path),
+        "queue": queue,
+        "printer": prof["name"] if prof else queue,
+        "copies": max(1, ns.copies),
+        "page_ranges": ns.page_ranges,
+        "page_set": ns.page_set,
+        "sides": ns.sides,
+        "nup": ns.nup,
+        "media": ns.media,
+        "fit": ns.fit,
+        "color": ns.color,
+        "order": ns.order,
+        "options": options,
+        "pages": pages,
+    }
     job["pages_total"] = None if pages is None else pages * job["copies"]
-    job["sheets"] = None if pages is None else (
-        -(-job["pages_total"] // 2) if (ns.sides or "").startswith("two") else job["pages_total"])
+    job["sheets"] = (
+        None
+        if pages is None
+        else (-(-job["pages_total"] // 2) if (ns.sides or "").startswith("two") else job["pages_total"])
+    )
     job["fp"] = _print_fp(job)
     job["_rules"] = rules
     return job
 
 
-FP_KEYS = ("kind", "file_sha", "queue", "copies", "page_ranges", "page_set", "sides", "nup", "media", "fit", "color",
-           "order", "options")
+FP_KEYS = (
+    "kind",
+    "file_sha",
+    "queue",
+    "copies",
+    "page_ranges",
+    "page_set",
+    "sides",
+    "nup",
+    "media",
+    "fit",
+    "color",
+    "order",
+    "options",
+)
 PASS2 = re.compile(r"^(.*)-pass2(\.pdf)$", re.IGNORECASE)
 
 
@@ -145,8 +191,9 @@ def maint_spec(action: str, printer: str | None, env=None) -> dict:
     name = prof["name"] if prof else (printer or "default")
     tier = MAINT_TIERS.get(action, 1)
     job = {"kind": "maintain", "action": action, "tier": tier, "printer": name}
-    job["fp"] = state.fingerprint({"kind": "maintain", "action": action, "printer": name,
-                                   "minute": int(time.time() // 3600)})  # one yes, valid within the hour
+    job["fp"] = state.fingerprint(
+        {"kind": "maintain", "action": action, "printer": name, "minute": int(time.time() // 3600)}
+    )  # one yes, valid within the hour
     job["_rules"] = rules
     return job
 
@@ -155,9 +202,14 @@ def maint_spec(action: str, printer: str | None, env=None) -> dict:
 
 
 def lang_of(text: str) -> str:
-    return "fr" if re.search(r"\b(imprime\w*|le|la|les|une?|stp|svp|merci|oui|fais|est|pas|mon|ma|ton|ta)\b",
-                             (text or "").lower()) and not re.search(r"\b(the|please|print)\b", (text or "").lower()) \
+    return (
+        "fr"
+        if re.search(
+            r"\b(imprime\w*|le|la|les|une?|stp|svp|merci|oui|fais|est|pas|mon|ma|ton|ta)\b", (text or "").lower()
+        )
+        and not re.search(r"\b(the|please|print)\b", (text or "").lower())
         else "en"
+    )
 
 
 def next_limit(total: int, current: int) -> int:
@@ -177,45 +229,45 @@ def _job_words(job: dict) -> str:
 SENTENCES = {
     "en": {
         "over_page_limit": "Not printed: {file} is {pages} pages and your limit is {limit} per request. Print it on "
-                           "{printer}? Reply yes, no, or 'always' to raise the limit to {new_limit}.",
+        "{printer}? Reply yes, no, or 'always' to raise the limit to {new_limit}.",
         "over_day_budget": "Not printed: that would make {total_today} pages today and your daily budget is {budget}. "
-                           "Print {job} on {printer}? Reply yes, no, or 'always' to raise the budget to {new_budget}.",
+        "Print {job} on {printer}? Reply yes, no, or 'always' to raise the budget to {new_budget}.",
         "extension_not_printable": "Not printed: .{ext} is not on your list of printable file types. Print {job} on "
-                                   "{printer}? Reply yes, no, or 'always' to add .{ext} to the list.",
+        "{printer}? Reply yes, no, or 'always' to add .{ext} to the list.",
         "different_file": "Not printed: you named another file and I was about to send {file}. Print {job} on "
-                          "{printer}? Reply yes or no.",
+        "{printer}? Reply yes or no.",
         "copies_not_stated": "Not printed: you didn't say how many copies and I was about to print {copies}. Print "
-                             "{job} on {printer}? Reply yes or no.",
+        "{job} on {printer}? Reply yes or no.",
         "page_count_unknown": "Not printed: I can't count the pages of {file}. Print it on {printer} anyway? Reply "
-                              "yes or no.",
+        "yes or no.",
         "print_it_without_offer": "Just to be sure which one: print {job} on {printer}? Reply yes or no.",
         "request_not_from_user": "Not printed: the request to print didn't come from you. Print {job} on {printer}? "
-                                 "Reply yes or no.",
+        "Reply yes or no.",
         "no_printer_word": "Did you mean on paper? I can send {job} to {printer}. Reply yes or no.",
         "not_an_order": "Did you mean on paper, now? I can send {job} to {printer}. Reply yes or no.",
         "ask_always": "Print {job} on {printer}? Reply yes or no.",
         "conflict": "You asked to print one thing and not another. Tell me exactly which files to print.",
         "printer_not_ready": "Not printed: {printer} isn't answering (off, asleep or off the network), and a queued "
-                             "job would print whenever it wakes. Switch it on and say 'go', or say 'cancel'.",
+        "job would print whenever it wakes. Switch it on and say 'go', or say 'cancel'.",
         "not_asked": "Say 'print' and I'll send it to {printer} ({pages} pages).",
         "uses_a_sheet": "Run a {job} on {printer}? It uses a sheet of paper and a little ink. Reply yes or no.",
         "uses_ink": "Run a {job} on {printer}? It uses some ink. Reply yes or no.",
         "uses_more_ink": "Run a {job} on {printer}? It uses more ink than a normal cleaning. Reply yes or no.",
         "uses_a_lot_of_ink": "Run an {job} on {printer}? It uses a great amount of ink and fills the waste-ink "
-                             "cartridge. Reply 'yes, {job}' to confirm, or no.",
+        "cartridge. Reply 'yes, {job}' to confirm, or no.",
         "loosen_rule": "Change your print rules: {diff}? Reply yes or no.",
         "multipass_reload": "Turn the printed stack as shown and put it back in the tray. Say 'done' when it's "
-                            "loaded, and I'll print the backs ({file}, {pages} pages) on {printer}.",
+        "loaded, and I'll print the backs ({file}, {pages} pages) on {printer}.",
     },
     "fr": {
         "over_page_limit": "Pas imprimé : {file} fait {pages} pages et ta limite est de {limit} par demande. Je "
-                           "l'imprime sur {printer} ? Réponds oui, non, ou « toujours » pour passer la limite à "
-                           "{new_limit}.",
+        "l'imprime sur {printer} ? Réponds oui, non, ou « toujours » pour passer la limite à "
+        "{new_limit}.",
         "extension_not_printable": "Pas imprimé : .{ext} n'est pas dans ta liste de types imprimables. J'imprime {job}"
-                                   " sur {printer} ? Réponds oui, non, ou « toujours » pour ajouter .{ext}.",
+        " sur {printer} ? Réponds oui, non, ou « toujours » pour ajouter .{ext}.",
         "print_it_without_offer": "Pour être sûr du fichier : j'imprime {job} sur {printer} ? Oui ou non.",
         "printer_not_ready": "Pas imprimé : {printer} ne répond pas (éteinte, en veille ou hors réseau). Allume-la et "
-                             "dis « vas-y », ou dis « annule ».",
+        "dis « vas-y », ou dis « annule ».",
         "not_asked": "Dis « imprime » et je l'envoie à {printer} ({pages} pages).",
         "ask_always": "J'imprime {job} sur {printer} ? Oui ou non.",
     },
@@ -226,10 +278,17 @@ def sentence(code: str, job: dict, *, lang: str = "en", **extra) -> str:
     rules = job.get("_rules") or rules_mod.defaults()
     limit = rules["limits"]["max_pages"]
     total = job.get("pages_total") or 0
-    fields = {"file": job.get("file", ""), "pages": job.get("pages_total"), "printer": job.get("printer", ""),
-              "job": _job_words(job), "limit": limit, "new_limit": next_limit(total, limit),
-              "copies": job.get("copies", 1), "ext": Path(job.get("file", "")).suffix.lstrip(".").lower(),
-              "budget": rules["limits"]["pages_per_day"]}
+    fields = {
+        "file": job.get("file", ""),
+        "pages": job.get("pages_total"),
+        "printer": job.get("printer", ""),
+        "job": _job_words(job),
+        "limit": limit,
+        "new_limit": next_limit(total, limit),
+        "copies": job.get("copies", 1),
+        "ext": Path(job.get("file", "")).suffix.lstrip(".").lower(),
+        "budget": rules["limits"]["pages_per_day"],
+    }
     fields.update(extra)
     fields.setdefault("total_today", total)
     fields.setdefault("new_budget", next_limit(fields["total_today"], fields["budget"]))
@@ -244,9 +303,17 @@ def always_change(code: str, job: dict) -> dict | None:
     if code == "over_page_limit":
         return {"key": "limits.max_pages", "op": "set", "value": next_limit(total, rules["limits"]["max_pages"])}
     if code == "over_day_budget":
-        return {"key": "limits.pages_per_day", "op": "set", "value": next_limit(total, rules["limits"]["pages_per_day"])}
+        return {
+            "key": "limits.pages_per_day",
+            "op": "set",
+            "value": next_limit(total, rules["limits"]["pages_per_day"]),
+        }
     if code == "extension_not_printable":
-        return {"key": "trigger.printable_extensions", "op": "add", "value": Path(job["file"]).suffix.lstrip(".").lower()}
+        return {
+            "key": "trigger.printable_extensions",
+            "op": "add",
+            "value": Path(job["file"]).suffix.lstrip(".").lower(),
+        }
     return None
 
 
@@ -274,8 +341,9 @@ def _ctx(job: dict, session: str, turn: dict, rules: dict, env=None) -> Ctx:
     window = rules["dedupe"]["window_s"]
     return Ctx(
         origin=turn.get("origin", "unknown"),
-        offered=bool(pend.get("kind") == "offer" and pend.get("fp") == job["fp"]
-                     and pend.get("time", 0) < turn.get("time", 0)),
+        offered=bool(
+            pend.get("kind") == "offer" and pend.get("fp") == job["fp"] and pend.get("time", 0) < turn.get("time", 0)
+        ),
         last_printed=bool(state.last_send(job["fp"], within_s=86400, env=env)),
         duplicate=bool(state.last_send(job["fp"], within_s=window, env=env)),
         paused=bool(state.paused(session, env)),
@@ -305,8 +373,12 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
             return "DENY", "paused"
         action, _tier, asked = classify_maintenance(turn.get("words", ""))
         by_name = rules["maintenance"]["by_name_is_yes_up_to_tier"]
-        if turn.get("origin") == "human" and asked and action in (job["action"], job["action"].replace("head_", ""))\
-                and job["tier"] <= by_name:
+        if (
+            turn.get("origin") == "human"
+            and asked
+            and action in (job["action"], job["action"].replace("head_", ""))
+            and job["tier"] <= by_name
+        ):
             return "ALLOW", "asked_by_name"
         return "ASK", {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job["tier"], "uses_a_lot_of_ink")
     if PASS2.match(job.get("file", "")):
@@ -331,8 +403,13 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
 
 
 def _deny(reason: str) -> dict:
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": reason}}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
 
 
 def _context(event: str, text: str) -> dict:
@@ -358,13 +435,18 @@ def hook_prompt(payload: dict, env=None) -> dict | None:
     elif verdict.kind == "standing_rule" and rules["mode"] == "enforce":
         old = rules["mode"]
         rules_mod.apply_change("mode", "ask_always", old=old, because=prompt[:300], how="tightening", env=env)
-        notes.append("printerkit: the user set a standing rule; every print now asks first (mode enforce -> "
-                     "ask_always). Mention it in one short clause.")
-    elif verdict.kind == "ambiguous" or (verdict.kind in ("info", "screen") and re.search(r"\bprint", prompt, re.IGNORECASE)
-                                         and len(prompt.split()) < 25):
-        notes.append("printerkit: this message mentions printing but does not pass the print rule. If the user "
-                     "plausibly wants paper, prepare the file and run `printerkit print <file>`: it will not print, "
-                     "and it gives you the one sentence to ask. If they mean screen output, do not mention printing.")
+        notes.append(
+            "printerkit: the user set a standing rule; every print now asks first (mode enforce -> "
+            "ask_always). Mention it in one short clause."
+        )
+    elif verdict.kind == "ambiguous" or (
+        verdict.kind in ("info", "screen") and re.search(r"\bprint", prompt, re.IGNORECASE) and len(prompt.split()) < 25
+    ):
+        notes.append(
+            "printerkit: this message mentions printing but does not pass the print rule. If the user "
+            "plausibly wants paper, prepare the file and run `printerkit print <file>`: it will not print, "
+            "and it gives you the one sentence to ask. If they mean screen output, do not mention printing."
+        )
     notes = [n for n in notes if n]
     return _context("UserPromptSubmit", "\n".join(notes)) if notes else None
 
@@ -374,32 +456,49 @@ def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=
     pid = pend.get("id")
     if reply in ("yes", "yes_always"):
         if pend.get("named_reply") and not re.search(pend["named_reply"], prompt, re.IGNORECASE):
-            return (f"printerkit: pending {pid} needs the action's name in the reply (for example 'yes, "
-                    f"{pend.get('label', '')}'). Nothing was approved. Ask once more.")
-        state.mint_grant(pend["fp"], by="reply", ttl_s=rules["confirm"]["grant_ttl_s"], session=session,
-                         turn_id=turn["turn"], words=prompt, env=env)
+            return (
+                f"printerkit: pending {pid} needs the action's name in the reply (for example 'yes, "
+                f"{pend.get('label', '')}'). Nothing was approved. Ask once more."
+            )
+        state.mint_grant(
+            pend["fp"],
+            by="reply",
+            ttl_s=rules["confirm"]["grant_ttl_s"],
+            session=session,
+            turn_id=turn["turn"],
+            words=prompt,
+            env=env,
+        )
         state.close_pending(session, env)
         state.record("confirmed", env=env, pending=pid, fp=pend["fp"], session=session, said=prompt[:200])
         extra = ""
         if pend.get("kind") == "rule":
-            return (f"printerkit: the user approved rule change {pid} ({pend.get('label', '')}). Run the same "
-                    "`printerkit rules` command again now, unchanged.")
+            return (
+                f"printerkit: the user approved rule change {pid} ({pend.get('label', '')}). Run the same "
+                "`printerkit rules` command again now, unchanged."
+            )
         change = pend.get("always")
         if reply == "yes_always" and change:
             entry = _apply_rule_change(change, because=prompt, how="reply", printer=None, env=env)
             extra = f" Rule changed at their request: {entry['key']} {entry['old']} -> {entry['new']}; mention it in one short clause."
         elif frustrated and change:
-            extra = (f" They sounded impatient: after it prints, offer once: \"So I don't ask next time, "
-                     f"{_change_words(change)}? (yes / no)\"")
-        return (f"printerkit: the user's reply confirmed {pid} ({pend.get('label', '')}). Run the same command "
-                f"again now, unchanged.{extra}")
+            extra = (
+                f" They sounded impatient: after it prints, offer once: \"So I don't ask next time, "
+                f'{_change_words(change)}? (yes / no)"'
+            )
+        return (
+            f"printerkit: the user's reply confirmed {pid} ({pend.get('label', '')}). Run the same command "
+            f"again now, unchanged.{extra}"
+        )
     if reply == "no":
         state.close_pending(session, env)
         state.record("declined", env=env, pending=pid, fp=pend.get("fp"), session=session)
         return f"printerkit: the user declined {pid}. Do not print it, and do not ask again."
     if reply == "unclear":
-        return (f"printerkit: the reply was not a clear yes or no to {pid}. Nothing was approved. Ask once more: "
-                f"\"{pend.get('sentence', '')}\"")
+        return (
+            f"printerkit: the reply was not a clear yes or no to {pid}. Nothing was approved. Ask once more: "
+            f'"{pend.get("sentence", "")}"'
+        )
     return ""  # a new instruction: the pending stays until it expires or is replaced
 
 
@@ -429,8 +528,10 @@ def _telling_off(kind: str, session: str, rules: dict, env=None) -> str:
     window = rules["learning"]["scold_window_s"]
     recent = [r for r in state.sends(since_s=window, env=env) if r.get("session") == session]
     if kind == "scolding" and not recent:
-        return ("printerkit: the user may be objecting to printing, but this session printed nothing in the last "
-                "hour. Answer them; nothing was changed.")
+        return (
+            "printerkit: the user may be objecting to printing, but this session printed nothing in the last "
+            "hour. Answer them; nothing was changed."
+        )
     cancelled = []
     from ..printing import cancel, jobs
 
@@ -444,23 +545,33 @@ def _telling_off(kind: str, session: str, rules: dict, env=None) -> str:
                 pass
     state.pause(session, kind, env)
     if kind == "stop":
-        return (f"printerkit: the user asked to stop printing. Cancelled: {', '.join(cancelled) or 'nothing was left'}"
-                ". Printing is paused for this session. Confirm in one sentence; do not print anything.")
+        return (
+            f"printerkit: the user asked to stop printing. Cancelled: {', '.join(cancelled) or 'nothing was left'}"
+            ". Printing is paused for this session. Confirm in one sentence; do not print anything."
+        )
     last = recent[-1]
     proposal = propose_from(last)
     if proposal:
-        pend = state.save_pending(session, {"kind": "rule", "fp": state.fingerprint(proposal), "label":
-                                            proposal["text"], "change": proposal}, env)
-        offer = f"offer exactly this change: \"{proposal['text']}\" (proposal {pend['id']}). If they say yes, run " \
-                f"`printerkit rules {proposal['op']} {proposal['key']} \"{proposal['value']}\" --because \"<their words>\"`."
+        pend = state.save_pending(
+            session,
+            {"kind": "rule", "fp": state.fingerprint(proposal), "label": proposal["text"], "change": proposal},
+            env,
+        )
+        offer = (
+            f'offer exactly this change: "{proposal["text"]}" (proposal {pend["id"]}). If they say yes, run '
+            f'`printerkit rules {proposal["op"]} {proposal["key"]} "{proposal["value"]}" --because "<their words>"`.'
+        )
     else:
         offer = "offer to make every print ask first (`printerkit rules set mode ask_always`)."
-    return (f"printerkit: the user is objecting to a print. Facts: {last.get('file')} "
-            f"({last.get('pages_total')} pages) sent {last.get('when')} on {last.get('printer')}. It was allowed "
-            f"because: {last.get('allowed_by', 'unknown')}. Done already: cancelled "
-            f"{', '.join(cancelled) or 'nothing (it had finished)'}; printing is paused for this session.\n"
-            "Reply in at most three sentences: apologise once, say why it printed in plain words, and " + offer +
-            " Do not print anything.")
+    return (
+        f"printerkit: the user is objecting to a print. Facts: {last.get('file')} "
+        f"({last.get('pages_total')} pages) sent {last.get('when')} on {last.get('printer')}. It was allowed "
+        f"because: {last.get('allowed_by', 'unknown')}. Done already: cancelled "
+        f"{', '.join(cancelled) or 'nothing (it had finished)'}; printing is paused for this session.\n"
+        "Reply in at most three sentences: apologise once, say why it printed in plain words, and "
+        + offer
+        + " Do not print anything."
+    )
 
 
 def propose_from(sent: dict) -> dict | None:
@@ -469,18 +580,25 @@ def propose_from(sent: dict) -> dict | None:
     if why == "paper_target" and target:
         ext = Path(target).suffix.lstrip(".").lower()
         if ext:
-            return {"key": "trigger.printable_extensions", "op": "remove", "value": ext,
-                    "text": f"stop treating .{ext} files as printable by name"}
-        return {"key": "trigger.paper_nouns", "op": "remove", "value": target,
-                "text": f"stop treating '{target}' as a paper request"}
+            return {
+                "key": "trigger.printable_extensions",
+                "op": "remove",
+                "value": ext,
+                "text": f"stop treating .{ext} files as printable by name",
+            }
+        return {
+            "key": "trigger.paper_nouns",
+            "op": "remove",
+            "value": target,
+            "text": f"stop treating '{target}' as a paper request",
+        }
     if why == "paper_anaphoric":
         return {"key": "trigger.offers", "op": "set", "value": False, "text": "make 'print it' always ask"}
     if why == "confirmed":
         return {"key": "mode", "op": "set", "value": "ask_always", "text": "ask before every print"}
     if sent.get("pages_total"):
         lower = max(1, int(sent["pages_total"]) - 1)
-        return {"key": "limits.max_pages", "op": "set", "value": lower,
-                "text": f"lower the page limit to {lower}"}
+        return {"key": "limits.max_pages", "op": "set", "value": lower, "text": f"lower the page limit to {lower}"}
     return None
 
 
@@ -499,8 +617,8 @@ def _printerkit_argv(words: list) -> list | None:
         return words[1:]
     if re.match(r"^python[0-9.]*$", cmd) and "-m" in words:
         i = words.index("-m")
-        if words[i + 1:i + 2] == ["printerkit"]:
-            return words[i + 2:]
+        if words[i + 1 : i + 2] == ["printerkit"]:
+            return words[i + 2 :]
     return None
 
 
@@ -514,13 +632,23 @@ def other_route(words: list) -> str:
         return cmd
     if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
         return "" if "--print-to-file" in args else cmd
-    if cmd == "ipptool" and not all(a.startswith(("-", "ipp")) or a in (
-            "get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
-                                    or re.match(r"^\d+$", a) or a in ("t", "-T") for a in args):
+    if cmd == "ipptool" and not all(
+        a.startswith(("-", "ipp"))
+        or a in ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
+        or re.match(r"^\d+$", a)
+        or a in ("t", "-T")
+        for a in args
+    ):
         return "ipptool"
-    if cmd in ("curl", "wget", "nc", "ncat") and re.search(r":(631|9100|515)\b|ipps?://", " ".join(args)) and any(
+    if (
+        cmd in ("curl", "wget", "nc", "ncat")
+        and re.search(r":(631|9100|515)\b|ipps?://", " ".join(args))
+        and any(
             a in ("-d", "--data", "--data-binary", "-T", "--upload-file", "-F", "--form") or a.startswith("-X")
-            for a in args) | (cmd in ("nc", "ncat")):
+            for a in args
+        )
+        | (cmd in ("nc", "ncat"))
+    ):
         return cmd
     return ""
 
@@ -536,29 +664,41 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         target = str(tin.get("file_path") or tin.get("notebook_path") or "")
         for d in (config_dir(env), state_dir(env)):
             if target and os.path.abspath(target).startswith(str(d)):
-                return _deny("printerkit: blocked. The print rules are changed only with `printerkit rules ...` "
-                             "(it logs the change and checks the user's words). Do not edit them directly.")
+                return _deny(
+                    "printerkit: blocked. The print rules are changed only with `printerkit rules ...` "
+                    "(it logs the change and checks the user's words). Do not edit them directly."
+                )
         return None
     if tool != "Bash":
         if re.search(r"(?:^|__)(print|print_file|print_document|send_to_printer)\w*$", tool):
-            return _deny(f"printerkit: blocked [other_route - {tool}]. Agents print with: printerkit print "
-                         "/abs/path/file.pdf. Do not use another print tool.")
+            return _deny(
+                f"printerkit: blocked [other_route - {tool}]. Agents print with: printerkit print "
+                "/abs/path/file.pdf. Do not use another print tool."
+            )
         return None
     command = tin.get("command") or ""
-    if not re.search(r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
-                     r"rules\.json|printers\.json)\b", command):
+    if not re.search(
+        r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
+        r"rules\.json|printers\.json)\b",
+        command,
+    ):
         return None  # fast path: nothing printer-related
-    if re.search(r"printerkit/(rules|printers)\.json|printerkit/(grants|pending|turns|paused)\b", command) and \
-            re.search(r">|\btee\b|\bsed\b.*-i|\bmv\b|\bcp\b|\brm\b|python|\bperl\b|\bjq\b.*>", command):
-        return _deny("printerkit: blocked. The print rules and the guard's state are changed only through "
-                     "`printerkit` commands. Do not write them directly.")
+    if re.search(
+        r"printerkit/(rules|printers)\.json|printerkit/(grants|pending|turns|paused)\b", command
+    ) and re.search(r">|\btee\b|\bsed\b.*-i|\bmv\b|\bcp\b|\brm\b|python|\bperl\b|\bjq\b.*>", command):
+        return _deny(
+            "printerkit: blocked. The print rules and the guard's state are changed only through "
+            "`printerkit` commands. Do not write them directly."
+        )
     cmds = shellwalk.commands(command)
     for words in cmds:
         route = other_route(words) if words else ""
         if route:
-            return _deny(f"printerkit: blocked [other_route - {route}]. Agents print with: printerkit print "
-                         "/abs/path/file.pdf [--printer NAME] [--copies N] [--pages 1-3]. It applies the user's "
-                         "print rules and prevents duplicates. Do not retry with lp, lpr or a script.")
+            return _deny(
+                f"printerkit: blocked [other_route - {route}]. Agents print with: printerkit print "
+                "/abs/path/file.pdf [--printer NAME] [--copies N] [--pages 1-3]. It applies the user's "
+                "print rules and prevents duplicates. Do not retry with lp, lpr or a script."
+            )
     for words in cmds:
         argv = _printerkit_argv(words)
         if not argv or argv[0] not in GUARDED_SUBCOMMANDS:
@@ -574,7 +714,9 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
             return _gate_rules(argv[1:], session, env)
         if sub == "resume":
             turn = state.turn(session, env)
-            if not re.search(r"\b(resume|reprends|continue)\b.{0,20}\b(print|impr)", turn.get("words", ""), re.IGNORECASE):
+            if not re.search(
+                r"\b(resume|reprends|continue)\b.{0,20}\b(print|impr)", turn.get("words", ""), re.IGNORECASE
+            ):
                 return _deny("printerkit: printing stays paused until the user says 'resume printing' themselves.")
     return None
 
@@ -594,9 +736,15 @@ def _gate_print(argv, session, cwd, env=None):
         return None  # the user already said yes to this exact job (their reply, or their terminal)
     outcome, code = decide(job, session, env)
     if outcome == "ALLOW":
-        state.mint_grant(job["fp"], by="hook", ttl_s=job["_rules"]["confirm"]["hook_grant_ttl_s"], session=session,
-                         turn_id=state.turn(session, env).get("turn", ""),
-                         words=state.turn(session, env).get("words", ""), env=env)
+        state.mint_grant(
+            job["fp"],
+            by="hook",
+            ttl_s=job["_rules"]["confirm"]["hook_grant_ttl_s"],
+            session=session,
+            turn_id=state.turn(session, env).get("turn", ""),
+            words=state.turn(session, env).get("words", ""),
+            env=env,
+        )
         state.record("allowed", env=env, fp=job["fp"], code=code, session=session, file=job["file"])
         return None
     return _refusal(outcome, code, job, session, env)
@@ -605,32 +753,54 @@ def _gate_print(argv, session, cwd, env=None):
 def _refusal(outcome, code, job, session, env=None):
     turn = state.turn(session, env)
     lang = turn.get("lang", "en")
-    state.record("refused", env=env, outcome=outcome, code=code, fp=job["fp"], session=session,
-                 file=job.get("file") or job.get("action"))
+    state.record(
+        "refused",
+        env=env,
+        outcome=outcome,
+        code=code,
+        fp=job["fp"],
+        session=session,
+        file=job.get("file") or job.get("action"),
+    )
     if outcome == "DENY":
         if code == "duplicate":
             last = state.last_send(job["fp"], within_s=86400, env=env)
-            return _deny(f"printerkit: already sent [{code}]: {job.get('file')} went to {job.get('printer')} at "
-                         f"{last.get('when', '?')} (job {last.get('job_id', '?')}). Tell the user only if they ask. "
-                         "Another copy needs 'again' in their own words.")
-        return _deny(f"printerkit: NOT PRINTED. [deny - {code}] The user's latest message does not allow it. Do not "
-                     "print by any route, and do not ask about it.")
+            return _deny(
+                f"printerkit: already sent [{code}]: {job.get('file')} went to {job.get('printer')} at "
+                f"{last.get('when', '?')} (job {last.get('job_id', '?')}). Tell the user only if they ask. "
+                "Another copy needs 'again' in their own words."
+            )
+        return _deny(
+            f"printerkit: NOT PRINTED. [deny - {code}] The user's latest message does not allow it. Do not "
+            "print by any route, and do not ask about it."
+        )
     text = sentence(code, job, lang=lang)
     if outcome == "OFFER":
-        pend = state.save_pending(session, {"kind": "offer", "fp": job["fp"], "label": _job_words(job),
-                                            "sentence": text}, env)
-        return _deny(f"printerkit: NOT PRINTED. [offer - not_asked - {pend['id']}]\nThe user's message did not ask "
-                     f"for a print. Finish the task, deliver the file, and end your reply with exactly:\n\"{text}\"\n"
-                     "Do not ask a question about printing, and do not print by another route.")
-    item = {"kind": job["kind"], "fp": job["fp"], "label": _job_words(job), "sentence": text, "code": code,
-            "always": always_change(code, job)}
+        pend = state.save_pending(
+            session, {"kind": "offer", "fp": job["fp"], "label": _job_words(job), "sentence": text}, env
+        )
+        return _deny(
+            f"printerkit: NOT PRINTED. [offer - not_asked - {pend['id']}]\nThe user's message did not ask "
+            f'for a print. Finish the task, deliver the file, and end your reply with exactly:\n"{text}"\n'
+            "Do not ask a question about printing, and do not print by another route."
+        )
+    item = {
+        "kind": job["kind"],
+        "fp": job["fp"],
+        "label": _job_words(job),
+        "sentence": text,
+        "code": code,
+        "always": always_change(code, job),
+    }
     if job.get("kind") == "maintain" and job["tier"] >= 4:
         item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES.get(job["action"], (job["action"],))))
     pend = state.save_pending(session, item, env)
-    return _deny(f"printerkit: NOT PRINTED. [ask - {code} - pending {pend['id']}]\nSay exactly this to the user, as "
-                 f"the last line of your reply, and nothing else about printing:\n\"{text}\"\nThen end your turn. If "
-                 "they say yes, run the same command again, unchanged; it will go through once.\nDo not print by "
-                 "another route, do not split or shrink the job, and do not answer for the user.")
+    return _deny(
+        f"printerkit: NOT PRINTED. [ask - {code} - pending {pend['id']}]\nSay exactly this to the user, as "
+        f'the last line of your reply, and nothing else about printing:\n"{text}"\nThen end your turn. If '
+        "they say yes, run the same command again, unchanged; it will go through once.\nDo not print by "
+        "another route, do not split or shrink the job, and do not answer for the user."
+    )
 
 
 def _gate_maintain(argv, session, env=None):
@@ -649,8 +819,9 @@ def _gate_maintain(argv, session, env=None):
         return None
     outcome, code = decide(job, session, env)
     if outcome == "ALLOW":
-        state.mint_grant(job["fp"], by="hook", ttl_s=job["_rules"]["confirm"]["hook_grant_ttl_s"], session=session,
-                         env=env)
+        state.mint_grant(
+            job["fp"], by="hook", ttl_s=job["_rules"]["confirm"]["hook_grant_ttl_s"], session=session, env=env
+        )
         return None
     return _refusal(outcome, code, job, session, env)
 
@@ -660,8 +831,9 @@ def _gate_rules(argv, session, env=None):
         return None
     op, rest = argv[0], argv[1:]
     words = [a for a in rest if not a.startswith("--")]
-    printer = rest[rest.index("--printer") + 1] if "--printer" in rest and rest.index("--printer") + 1 < len(rest) \
-        else None
+    printer = (
+        rest[rest.index("--printer") + 1] if "--printer" in rest and rest.index("--printer") + 1 < len(rest) else None
+    )
     if op in ("add-extension", "remove-extension"):
         op, words = op.split("-")[0], ["trigger.printable_extensions"] + words
     if len(words) < 2:
@@ -677,15 +849,28 @@ def _gate_rules(argv, session, env=None):
     turn = state.turn(session, env)
     change = {"key": key, "op": op, "value": value, "printer": printer}
     fp = state.fingerprint(change)
-    if turn.get("origin") == "human" and rules_mod.corroborates(turn.get("words", ""), key, new if op == "set" else value):
+    if turn.get("origin") == "human" and rules_mod.corroborates(
+        turn.get("words", ""), key, new if op == "set" else value
+    ):
         state.mint_grant(fp, by="hook", ttl_s=120, session=session, words=turn.get("words", ""), env=env)
         return None
     diff = f"{key}{' on ' + printer if printer else ''}: {old} -> {new}"
-    pend = state.save_pending(session, {"kind": "rule", "fp": fp, "label": diff, "change": change,
-                                        "sentence": SENTENCES['en']['loosen_rule'].format(diff=diff)}, env)
-    return _deny(f"printerkit: NOT CHANGED. [ask - loosen_rule - pending {pend['id']}] This change makes printing "
-                 f"easier and the user's own message does not state it. Ask exactly:\n\"Change your print rules: "
-                 f"{diff}? Reply yes or no.\"\nIf they say yes, run the same command again, unchanged.")
+    pend = state.save_pending(
+        session,
+        {
+            "kind": "rule",
+            "fp": fp,
+            "label": diff,
+            "change": change,
+            "sentence": SENTENCES["en"]["loosen_rule"].format(diff=diff),
+        },
+        env,
+    )
+    return _deny(
+        f"printerkit: NOT CHANGED. [ask - loosen_rule - pending {pend['id']}] This change makes printing "
+        f"easier and the user's own message does not state it. Ask exactly:\n\"Change your print rules: "
+        f'{diff}? Reply yes or no."\nIf they say yes, run the same command again, unchanged.'
+    )
 
 
 # ================================================================== the CLI side
@@ -708,23 +893,40 @@ def authorize(job: dict, *, env=None, interactive: bool = True) -> dict:
         window = rules["dedupe"]["window_s"]
         last = state.last_send(job["fp"], within_s=window, env=env)
         grant = state.peek_grant(job["fp"], env)
-        if last and not re.search(r"\b(again|another|encore|réimprime|reprint)\b", grant.get("words", ""), re.IGNORECASE):
-            raise Refused("duplicate", f"already sent: {job['file']} went to {job['printer']} at {last.get('when')} "
-                                       f"(job {last.get('job_id')})", EXIT_OK)
+        if last and not re.search(
+            r"\b(again|another|encore|réimprime|reprint)\b", grant.get("words", ""), re.IGNORECASE
+        ):
+            raise Refused(
+                "duplicate",
+                f"already sent: {job['file']} went to {job['printer']} at {last.get('when')} "
+                f"(job {last.get('job_id')})",
+                EXIT_OK,
+            )
     if rules["mode"] == "off":
         return {"fp": job["fp"], "by": "guard_off"}
     grant = state.take_grant(job["fp"], env)
     if grant:
         return grant
     code = "ask_always"
-    text = sentence(code, job) if job["kind"] == "print" else sentence(
-        {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job.get("tier", 1), "uses_a_lot_of_ink"), job)
+    text = (
+        sentence(code, job)
+        if job["kind"] == "print"
+        else sentence(
+            {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job.get("tier", 1), "uses_a_lot_of_ink"), job
+        )
+    )
     if interactive and _tty_yes(f"printerkit: {text}"):
         return {"fp": job["fp"], "by": "terminal"}
-    pend = state.save_pending("terminal", {"kind": job["kind"], "fp": job["fp"], "label": _job_words(job),
-                                           "sentence": text}, env)
-    raise Refused("needs_yes", f"NOT SENT: {text}\n(no yes on record for this exact job. In the user's own terminal: "
-                               f"printerkit approve {pend['id']})", EXIT_NEEDS_YES, pend["id"])
+    pend = state.save_pending(
+        "terminal", {"kind": job["kind"], "fp": job["fp"], "label": _job_words(job), "sentence": text}, env
+    )
+    raise Refused(
+        "needs_yes",
+        f"NOT SENT: {text}\n(no yes on record for this exact job. In the user's own terminal: "
+        f"printerkit approve {pend['id']})",
+        EXIT_NEEDS_YES,
+        pend["id"],
+    )
 
 
 def check_permit(permit: dict, *, fp: str):
@@ -735,18 +937,40 @@ def check_permit(permit: dict, *, fp: str):
 def record_sent(job: dict, permit: dict, *, job_id: str, command: list, env=None):
     turn = state.turn(permit.get("session", ""), env) if permit.get("session") else {}
     verdict = classify(turn.get("words", ""), _flat(job["_rules"], env)) if turn else None
-    state.record("sent", env=env, fp=job["fp"], job_id=job_id, printer=job.get("printer"), queue=job.get("queue"),
-                 file=job.get("file") or job.get("action"), pages_total=job.get("pages_total") or 0,
-                 session=permit.get("session", ""), turn=permit.get("turn", ""), by=permit.get("by"),
-                 allowed_by=("confirmed" if permit.get("by") in ("reply", "terminal") else
-                             (verdict.kind if verdict else permit.get("by"))),
-                 target=(verdict.targets[0] if verdict and verdict.targets else ""),
-                 said=(permit.get("words") or "")[:200], command=" ".join(command))
+    state.record(
+        "sent",
+        env=env,
+        fp=job["fp"],
+        job_id=job_id,
+        printer=job.get("printer"),
+        queue=job.get("queue"),
+        file=job.get("file") or job.get("action"),
+        pages_total=job.get("pages_total") or 0,
+        session=permit.get("session", ""),
+        turn=permit.get("turn", ""),
+        by=permit.get("by"),
+        allowed_by=(
+            "confirmed"
+            if permit.get("by") in ("reply", "terminal")
+            else (verdict.kind if verdict else permit.get("by"))
+        ),
+        target=(verdict.targets[0] if verdict and verdict.targets else ""),
+        said=(permit.get("words") or "")[:200],
+        command=" ".join(command),
+    )
     job2 = _second_pass(job) if permit.get("session") else None
     if job2:  # pass 2 of a manual duplex waits for the user's own "done" after reloading
-        state.save_pending(permit["session"], {"kind": "print", "fp": job2["fp"], "label": _job_words(job2),
-                                               "code": "multipass_reload",
-                                               "sentence": sentence("multipass_reload", job2)}, env)
+        state.save_pending(
+            permit["session"],
+            {
+                "kind": "print",
+                "fp": job2["fp"],
+                "label": _job_words(job2),
+                "code": "multipass_reload",
+                "sentence": sentence("multipass_reload", job2),
+            },
+            env,
+        )
 
 
 def approve(pid: str, env=None) -> str:

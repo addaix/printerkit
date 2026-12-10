@@ -44,7 +44,9 @@ class NetDevice:
 
     @property
     def url(self) -> str:
-        scheme = {"_ipp._tcp": "ipp", "_ipps._tcp": "ipps", "_uscan._tcp": "http", "_uscans._tcp": "https"}.get(self.service, "http")
+        scheme = {"_ipp._tcp": "ipp", "_ipps._tcp": "ipps", "_uscan._tcp": "http", "_uscans._tcp": "https"}.get(
+            self.service, "http"
+        )
         path = self.txt.get("rp") or self.txt.get("rs") or ""
         return f"{scheme}://{self.host}:{self.port}/{path.strip('/')}"
 
@@ -117,7 +119,7 @@ def parse_dnssd_lookup(text: str):
     if not m:
         return None
     txt = {}
-    tail = text[m.end():]
+    tail = text[m.end() :]
     try:
         words = shlex.split(tail.replace("\\ ", "\x00"))
     except ValueError:

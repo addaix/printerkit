@@ -36,13 +36,57 @@ DEFAULTS = {
     "mode": "enforce",  # enforce | ask_always | deny_all | off
     "trigger": {
         "mode": "printable_target",  # printable_target | explicit_device
-        "printable_extensions": ["pdf", "ps", "doc", "docx", "odt", "rtf", "pages", "xls", "xlsx", "ods", "numbers",
-                                 "ppt", "pptx", "odp", "key", "png", "jpg", "jpeg", "tif", "tiff", "heic", "bmp",
-                                 "gif", "webp"],
-        "type_words": ["pdf", "pdfs", "docx", "word document", "word doc", "document word", "powerpoint", "pptx",
-                       "xlsx", "jpeg", "jpg", "png"],
-        "paper_nouns": ["letter", "invoice", "photo", "boarding pass", "lettre", "facture", "courrier",
-                        "carte d'embarquement", "attestation"],
+        "printable_extensions": [
+            "pdf",
+            "ps",
+            "doc",
+            "docx",
+            "odt",
+            "rtf",
+            "pages",
+            "xls",
+            "xlsx",
+            "ods",
+            "numbers",
+            "ppt",
+            "pptx",
+            "odp",
+            "key",
+            "png",
+            "jpg",
+            "jpeg",
+            "tif",
+            "tiff",
+            "heic",
+            "bmp",
+            "gif",
+            "webp",
+        ],
+        "type_words": [
+            "pdf",
+            "pdfs",
+            "docx",
+            "word document",
+            "word doc",
+            "document word",
+            "powerpoint",
+            "pptx",
+            "xlsx",
+            "jpeg",
+            "jpg",
+            "png",
+        ],
+        "paper_nouns": [
+            "letter",
+            "invoice",
+            "photo",
+            "boarding pass",
+            "lettre",
+            "facture",
+            "courrier",
+            "carte d'embarquement",
+            "attestation",
+        ],
         "printer_aliases": [],
         "offers": True,
         "extra_negative_phrases": [],
@@ -59,17 +103,31 @@ DEFAULTS = {
 
 MODE_ORDER = ["deny_all", "ask_always", "enforce", "off"]  # stricter -> looser
 TRIGGER_ORDER = ["explicit_device", "printable_target"]
-LOOSER_IF_LARGER = {"limits.max_pages", "limits.pages_per_day", "confirm.grant_ttl_s", "confirm.hook_grant_ttl_s",
-                    "confirm.max_reply_words", "maintenance.by_name_is_yes_up_to_tier", "trigger.short_message_words"}
+LOOSER_IF_LARGER = {
+    "limits.max_pages",
+    "limits.pages_per_day",
+    "confirm.grant_ttl_s",
+    "confirm.hook_grant_ttl_s",
+    "confirm.max_reply_words",
+    "maintenance.by_name_is_yes_up_to_tier",
+    "trigger.short_message_words",
+}
 LOOSER_IF_SMALLER = {"dedupe.window_s", "learning.scold_window_s"}
-LISTS_LOOSER_WHEN_ADDED = {"trigger.printable_extensions", "trigger.type_words", "trigger.paper_nouns",
-                           "trigger.printer_aliases"}
+LISTS_LOOSER_WHEN_ADDED = {
+    "trigger.printable_extensions",
+    "trigger.type_words",
+    "trigger.paper_nouns",
+    "trigger.printer_aliases",
+}
 LISTS_STRICTER_WHEN_ADDED = {"trigger.extra_negative_phrases"}
 BOOLS_LOOSER_WHEN_FALSE = {"limits.copies_must_be_stated", "evidence.require_user_origin"}
 BOOLS_LOOSER_WHEN_TRUE = {"trigger.offers"}
-RULE_WORDS = re.compile(r"\b(?:limit|limits|cap|max|maximum|allow|always|printable|extension|type|rule|rules|setting"
-                        r"|budget|pages?|add|raise|increase|limite|plafond|autorise|toujours|regle|règle|ajoute"
-                        r"|augmente|imprimable)\b", re.IGNORECASE)
+RULE_WORDS = re.compile(
+    r"\b(?:limit|limits|cap|max|maximum|allow|always|printable|extension|type|rule|rules|setting"
+    r"|budget|pages?|add|raise|increase|limite|plafond|autorise|toujours|regle|règle|ajoute"
+    r"|augmente|imprimable)\b",
+    re.IGNORECASE,
+)
 
 
 def defaults() -> dict:
@@ -192,8 +250,16 @@ def apply_change(key: str, new, *, old, because: str = "", how: str = "", env=No
     rules = load(env)
     _set(rules, key, new)
     save(rules, env)
-    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "id": "ch-" + uuid.uuid4().hex[:6], "key": key,
-             "old": old, "new": new, "direction": direction(key, old, new), "because": because, "how": how}
+    entry = {
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "id": "ch-" + uuid.uuid4().hex[:6],
+        "key": key,
+        "old": old,
+        "new": new,
+        "direction": direction(key, old, new),
+        "because": because,
+        "how": how,
+    }
     lp = log_path(env)
     lp.parent.mkdir(parents=True, exist_ok=True)
     with open(lp, "a") as f:
@@ -213,10 +279,15 @@ def flat(rules: dict, *, extra_aliases=()) -> dict:
     """The flat dict the classifier takes."""
     t = rules["trigger"]
     mode = "ask_always" if rules["mode"] == "ask_always" else t["mode"]
-    return {"max_pages": rules["limits"]["max_pages"], "printable_extensions": t["printable_extensions"],
-            "type_words": t["type_words"], "paper_nouns": t["paper_nouns"],
-            "printer_aliases": sorted(set(t["printer_aliases"]) | set(extra_aliases)) or ["printer"],
-            "trigger_mode": mode, "short_message_words": t["short_message_words"]}
+    return {
+        "max_pages": rules["limits"]["max_pages"],
+        "printable_extensions": t["printable_extensions"],
+        "type_words": t["type_words"],
+        "paper_nouns": t["paper_nouns"],
+        "printer_aliases": sorted(set(t["printer_aliases"]) | set(extra_aliases)) or ["printer"],
+        "trigger_mode": mode,
+        "short_message_words": t["short_message_words"],
+    }
 
 
 EXPLAIN = {

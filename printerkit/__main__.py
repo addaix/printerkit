@@ -73,8 +73,11 @@ def cmd_printers(a):
         return f"{a.name}.{a.key} = {a.value}"
     if a.action == "show":
         return printers.get(reg, a.name)
-    rows = [f"{'*' if n == reg.get('default') else ' '} {n:<14} {p.get('queue', ''):<30} {p.get('vendor', ''):<8} "
-            f"{'overrides: ' + json.dumps(p['rules']) if p.get('rules') else ''}" for n, p in reg["printers"].items()]
+    rows = [
+        f"{'*' if n == reg.get('default') else ' '} {n:<14} {p.get('queue', ''):<30} {p.get('vendor', ''):<8} "
+        f"{'overrides: ' + json.dumps(p['rules']) if p.get('rules') else ''}"
+        for n, p in reg["printers"].items()
+    ]
     return rows or ["no printer registered: run `printerkit printers discover`"]
 
 
@@ -113,8 +116,12 @@ def cmd_ink(a):
         if a.country:
             shop["country"] = a.country.lower()
         if a.shop:
-            shop["suppliers"] = [s if s in supplies.SUPPLIERS or s == "vendor" else {"name": s.split("=", 1)[0],
-                                 "url": s.split("=", 1)[1]} for s in a.shop]
+            shop["suppliers"] = [
+                s
+                if s in supplies.SUPPLIERS or s == "vendor"
+                else {"name": s.split("=", 1)[0], "url": s.split("=", 1)[1]}
+                for s in a.shop
+            ]
         printers.save(reg)
         return shop
     if a.action == "code":
@@ -136,10 +143,14 @@ def cmd_ink(a):
     plans = []
     for n in names:
         prof = dict(reg["printers"][n], name=n)
-        plan = supplies.shopping_list(prof, status(prof["queue"], live=True), which="all" if a.all else "low",
-                                      shopping=reg.get("shopping"))
-        found = {it["key"]: {"code": it["code"], "part": it.get("part", ""), "source": it["code_source"]}
-                 for it in plan["items"] if it["code"]}
+        plan = supplies.shopping_list(
+            prof, status(prof["queue"], live=True), which="all" if a.all else "low", shopping=reg.get("shopping")
+        )
+        found = {
+            it["key"]: {"code": it["code"], "part": it.get("part", ""), "source": it["code_source"]}
+            for it in plan["items"]
+            if it["code"]
+        }
         codes = reg["printers"][n].setdefault("supplies", {}).setdefault("codes", {})
         for k, v in found.items():
             codes.setdefault(k, v)  # cache what the printer told us
@@ -155,8 +166,10 @@ def cmd_ink(a):
         if not plan["items"]:
             lines.append("  nothing is low")
         for it in plan["items"]:
-            lines.append(f"  {it['supply']}: {it['level']}% {it['flag']} -> {it['code'] or '?'}"
-                         f"{' (part ' + it['part'] + ')' if it.get('part') else ''}")
+            lines.append(
+                f"  {it['supply']}: {it['level']}% {it['flag']} -> {it['code'] or '?'}"
+                f"{' (part ' + it['part'] + ')' if it.get('part') else ''}"
+            )
             lines += [f"    {lk['shop']:<8} {lk['url']}" for lk in it["links"]]
     lines.append("printerkit does not buy anything: these open a product page or a search; the checkout is yours.")
     return lines
@@ -182,8 +195,10 @@ def cmd_print(a):
     from .printing import lp_command_for, printer_answers, submit
 
     job = engine.job_spec(a)
-    summary = (f"{job['file']}: {job['pages_total'] if job['pages_total'] is not None else '?'} pages "
-               f"({job['sheets'] if job['sheets'] is not None else '?'} sheets) on {job['printer']}")
+    summary = (
+        f"{job['file']}: {job['pages_total'] if job['pages_total'] is not None else '?'} pages "
+        f"({job['sheets'] if job['sheets'] is not None else '?'} sheets) on {job['printer']}"
+    )
     if a.dry_run:
         return {"would_send": " ".join(lp_command_for(job)), "summary": summary, "fp": job["fp"]}
     permit = engine.authorize(job)
@@ -208,15 +223,19 @@ def cmd_scanners(a):
     from .scan import capabilities, scanners
 
     found = scanners()
-    return [{"name": s.name, "url": s.url, **(capabilities(s) if a.caps else {})} for s in found] if a.json or a.caps \
+    return (
+        [{"name": s.name, "url": s.url, **(capabilities(s) if a.caps else {})} for s in found]
+        if a.json or a.caps
         else [f"{s.name}  {s.url}" for s in found] or ["no scanner answering"]
+    )
 
 
 def cmd_scan(a):
     from .scan import resolve_scanner, scan
 
-    files = scan(Path(a.out), scanner=resolve_scanner(a.scanner), dpi=a.dpi, color=a.color, source=a.source,
-                 duplex=a.duplex)
+    files = scan(
+        Path(a.out), scanner=resolve_scanner(a.scanner), dpi=a.dpi, color=a.color, source=a.source, duplex=a.duplex
+    )
     return [str(f) for f in files]
 
 
@@ -240,7 +259,9 @@ def cmd_maintain(a):
         from .vendors.canon_rui import RemoteUI
 
         if p.get("vendor") != "canon" or not p.get("host"):
-            raise PrinterkitError("the direct driver is Canon-only for now, and needs the printer's host in its profile")
+            raise PrinterkitError(
+                "the direct driver is Canon-only for now, and needs the printer's host in its profile"
+            )
         return RemoteUI(p["host"]).probe()
     if a.action == "guided":
         return maintenance.run_guided(a.what, model=model, web_page=p.get("web_page") or f"http://{p.get('host')}/")
@@ -272,9 +293,14 @@ def cmd_duplex(a):
     path = planner.ARCHETYPES[a.paper_path or p.get("paper_path") or "rear_feed_inkjet"]
     if a.action == "plan":
         pl = planner.plan(path, planner.Document(a.pages, binding=a.binding))
-        return {"steps": list(pl.steps), "move": pl.move, "first_pass": pl.first_pass_order,
-                "second_pass": pl.second_pass_order, "odd": pl.odd_page_handling,
-                "images": [str(duplex.image_for(s)) for s in pl.steps if _exists(duplex, s)]}
+        return {
+            "steps": list(pl.steps),
+            "move": pl.move,
+            "first_pass": pl.first_pass_order,
+            "second_pass": pl.second_pass_order,
+            "odd": pl.odd_page_handling,
+            "images": [str(duplex.image_for(s)) for s in pl.steps if _exists(duplex, s)],
+        }
     if a.action == "split":
         return duplex.pass_files(a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding)
     raise PrinterkitError("duplex: plan or split")
@@ -337,11 +363,16 @@ def cmd_rules(a):
     if direction == "looser":
         fp = state.fingerprint({"key": key, "op": op, "value": value, "printer": a.printer})
         if not state.take_grant(fp) and not engine._tty_yes(f"Loosen the print rules: {key}: {old} -> {new}?"):
-            raise engine.Refused("loosen_rule", f"NOT CHANGED: {key}: {old} -> {new} makes printing easier and needs "
-                                 "the user's yes (ask them in these words: \"Change your print rules: "
-                                 f"{key}: {old} -> {new}? Reply yes or no.\")", engine.EXIT_NEEDS_YES)
-    entry = engine._apply_rule_change({"key": key, "op": op, "value": value}, because=a.because or "",
-                                      how=direction, printer=a.printer)
+            raise engine.Refused(
+                "loosen_rule",
+                f"NOT CHANGED: {key}: {old} -> {new} makes printing easier and needs "
+                "the user's yes (ask them in these words: \"Change your print rules: "
+                f'{key}: {old} -> {new}? Reply yes or no.")',
+                engine.EXIT_NEEDS_YES,
+            )
+    entry = engine._apply_rule_change(
+        {"key": key, "op": op, "value": value}, because=a.because or "", how=direction, printer=a.printer
+    )
     return f"{entry['key']}: {entry['old']} -> {entry['new']} ({direction})"
 
 
@@ -427,8 +458,12 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     p = verb("printers", cmd_printers, "list, discover, add, remove, alias, set or show the registered printers")
-    p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "discover", "add", "remove", "default", "alias", "set", "show"])
+    p.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["list", "discover", "add", "remove", "default", "alias", "set", "show"],
+    )
     p.add_argument("name", nargs="?")
     p.add_argument("key", nargs="?")
     p.add_argument("value", nargs="?")
@@ -461,8 +496,12 @@ def build_parser() -> argparse.ArgumentParser:
     pp = print_parser()
     p = sub.add_parser("print", parents=[pp], add_help=False, help="print a file (gated by the user's rules)")
     p.set_defaults(fn=cmd_print)
-    p = sub.add_parser("offer", parents=[print_parser()], add_help=False,
-                       help="register an offer and print the one line to end a reply with")
+    p = sub.add_parser(
+        "offer",
+        parents=[print_parser()],
+        add_help=False,
+        help="register an offer and print the one line to end a reply with",
+    )
     p.add_argument("--session")
     p.set_defaults(fn=cmd_offer)
 
@@ -497,8 +536,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--printer", "-p")
 
     p = verb("rules", cmd_rules, "show or change the print rules (stricter applies; looser needs the user's yes)")
-    p.add_argument("action", choices=["show", "set", "add", "remove", "add-extension", "remove-extension", "log",
-                                      "test"])
+    p.add_argument(
+        "action", choices=["show", "set", "add", "remove", "add-extension", "remove-extension", "log", "test"]
+    )
     p.add_argument("key", nargs="?")
     p.add_argument("value", nargs="?")
     p.add_argument("words", nargs="*")

@@ -43,14 +43,58 @@ SUPPLIERS = {  # name -> URL template: {q} the query, {part} the maker's part nu
     "ebay": "https://www.ebay.{tld}/sch/i.html?_nkw={q}",
 }
 TLD = {
-    "canon": {"fr": "fr", "uk": "co.uk", "gb": "co.uk", "de": "de", "es": "es", "it": "it", "ie": "ie",
-              "nl": "nl", "be": "be", "se": "se", "fi": "fi", "dk": "dk", "no": "no", "at": "at", "ch": "ch",
-              "pt": "pt", "pl": "pl"},
-    "amazon": {"us": "com", "fr": "fr", "uk": "co.uk", "gb": "co.uk", "de": "de", "es": "es", "it": "it", "ca": "ca",
-               "nl": "nl", "be": "com.be", "jp": "co.jp", "au": "com.au", "mx": "com.mx", "br": "com.br", "in": "in",
-               "se": "se", "pl": "pl"},
-    "ebay": {"us": "com", "fr": "fr", "uk": "co.uk", "gb": "co.uk", "de": "de", "es": "es", "it": "it", "ca": "ca",
-             "au": "com.au", "nl": "nl", "be": "be", "pl": "pl"},
+    "canon": {
+        "fr": "fr",
+        "uk": "co.uk",
+        "gb": "co.uk",
+        "de": "de",
+        "es": "es",
+        "it": "it",
+        "ie": "ie",
+        "nl": "nl",
+        "be": "be",
+        "se": "se",
+        "fi": "fi",
+        "dk": "dk",
+        "no": "no",
+        "at": "at",
+        "ch": "ch",
+        "pt": "pt",
+        "pl": "pl",
+    },
+    "amazon": {
+        "us": "com",
+        "fr": "fr",
+        "uk": "co.uk",
+        "gb": "co.uk",
+        "de": "de",
+        "es": "es",
+        "it": "it",
+        "ca": "ca",
+        "nl": "nl",
+        "be": "com.be",
+        "jp": "co.jp",
+        "au": "com.au",
+        "mx": "com.mx",
+        "br": "com.br",
+        "in": "in",
+        "se": "se",
+        "pl": "pl",
+    },
+    "ebay": {
+        "us": "com",
+        "fr": "fr",
+        "uk": "co.uk",
+        "gb": "co.uk",
+        "de": "de",
+        "es": "es",
+        "it": "it",
+        "ca": "ca",
+        "au": "com.au",
+        "nl": "nl",
+        "be": "be",
+        "pl": "pl",
+    },
 }
 DEFAULT_SUPPLIERS = ["vendor", "amazon", "google"]  # "vendor": the printer maker's own store, when printerkit knows it
 
@@ -72,8 +116,15 @@ def needs(status: dict, *, which: str = "low") -> list[dict]:
     for s in status.get("supplies", []):
         if which == "low" and s.get("flag") not in ("low", "empty", "near full", "full"):
             continue
-        out.append({"supply": s["name"], "key": color_key(s["name"], s.get("color", "")), "level": s.get("level"),
-                    "flag": s.get("flag", ""), "kind": s.get("kind", "")})
+        out.append(
+            {
+                "supply": s["name"],
+                "key": color_key(s["name"], s.get("color", "")),
+                "level": s.get("level"),
+                "flag": s.get("flag", ""),
+                "kind": s.get("kind", ""),
+            }
+        )
     return out
 
 
@@ -83,8 +134,11 @@ def needs(status: dict, *, which: str = "low") -> list[dict]:
 def parse_canon_ink_page(text: str) -> dict:
     """``{'black': 'GI-51 PGBK', ...}`` from the text of a Canon ink-ID page."""
     out = {}
-    for color, series, variant in re.findall(r"\b(Black|Cyan|Magenta|Yellow|Gray|Grey|Red|Photo Black)\s*:\s*"
-                                             r"([A-Z]{1,4}-?\d+[A-Z]*)\s*<\s*([A-Z]+)\s*>", text):
+    for color, series, variant in re.findall(
+        r"\b(Black|Cyan|Magenta|Yellow|Gray|Grey|Red|Photo Black)\s*:\s*"
+        r"([A-Z]{1,4}-?\d+[A-Z]*)\s*<\s*([A-Z]+)\s*>",
+        text,
+    ):
         out.setdefault(color.lower().replace("grey", "gray"), f"{series} {variant}")
     return out
 
@@ -184,16 +238,20 @@ def search_url(supplier, query: str, *, country: str = "us", part: str = "") -> 
     if "{tld}" in template and name in TLD and country not in TLD[name] and "{part}" in template:
         return ""  # a maker's store that has no site for this country
     tld = TLD.get(name, {}).get(country, "com")
-    return (template.replace("{tld}", tld).replace("{q}", urllib.parse.quote_plus(query))
-            .replace("{part}", urllib.parse.quote(part)))
+    return (
+        template.replace("{tld}", tld)
+        .replace("{q}", urllib.parse.quote_plus(query))
+        .replace("{part}", urllib.parse.quote(part))
+    )
 
 
 def _supplier_name(s) -> str:
     return s.get("name", "custom") if isinstance(s, dict) else s
 
 
-def shopping_list(profile: dict, status: dict, *, which: str = "low", shopping: dict | None = None,
-                  resolvers=None) -> dict:
+def shopping_list(
+    profile: dict, status: dict, *, which: str = "low", shopping: dict | None = None, resolvers=None
+) -> dict:
     """What to buy for one printer, with links. Pure planning: nothing is ordered, nothing is opened."""
     shopping = shopping or {}
     country = shopping.get("country") or country_guess()
@@ -218,9 +276,13 @@ def shopping_list(profile: dict, status: dict, *, which: str = "low", shopping: 
                 kind = "product" if isinstance(s, str) and "{part}" in SUPPLIERS[s] else "search"
                 links.append({"shop": _supplier_name(s), "url": url, "kind": kind})
         items.append(dict(w, code=code, part=part, code_source=c.get("source", ""), query=query, links=links))
-    return {"printer": profile.get("name", ""), "country": country, "items": items,
-            "vendor_page": next((c["source"] for c in codes.values() if str(c.get("source", "")).startswith("http")), ""),
-            "note": "printerkit does not buy: the links open a product or a search; the checkout is yours."}
+    return {
+        "printer": profile.get("name", ""),
+        "country": country,
+        "items": items,
+        "vendor_page": next((c["source"] for c in codes.values() if str(c.get("source", "")).startswith("http")), ""),
+        "note": "printerkit does not buy: the links open a product or a search; the checkout is yours.",
+    }
 
 
 def _as_list(v):

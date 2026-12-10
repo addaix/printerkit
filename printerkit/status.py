@@ -107,7 +107,9 @@ def queue_uri(queue: str) -> str:
 def get_attributes(uri: str, *, timeout: float = IPP_TIMEOUT) -> dict:
     """All printer attributes at ``uri`` (a queue's ``ipp://localhost/...`` or a device's ``ipps://...``)."""
     if not have("ipptool"):
-        raise PrinterkitError("`ipptool` not found: it ships with CUPS (macOS: built in; Linux: package cups-ipp-utils or cups)")
+        raise PrinterkitError(
+            "`ipptool` not found: it ships with CUPS (macOS: built in; Linux: package cups-ipp-utils or cups)"
+        )
     out = run(["ipptool", "-T", str(int(timeout)), "-tv", uri, IPPTOOL_TEST], timeout=timeout + 5, check=False)
     attrs = parse_ipptool(out)
     if not attrs:
@@ -148,8 +150,14 @@ def supplies(attrs: dict) -> list[Supply]:
     names = _listify(attrs.get("marker-names"))
     get = lambda key, i, default: (_listify(attrs.get(key)) + [default] * len(names))[i]
     return [
-        Supply(n, str(get("marker-types", i, "")), int(get("marker-levels", i, -1)), int(get("marker-low-levels", i, 0)),
-               int(get("marker-high-levels", i, 100)), str(get("marker-colors", i, "")))
+        Supply(
+            n,
+            str(get("marker-types", i, "")),
+            int(get("marker-levels", i, -1)),
+            int(get("marker-low-levels", i, 0)),
+            int(get("marker-high-levels", i, 100)),
+            str(get("marker-colors", i, "")),
+        )
         for i, n in enumerate(names)
     ]
 
@@ -165,9 +173,13 @@ def summarize(attrs: dict, *, source: str = "") -> dict:
         "problems": [{"keyword": r, "meaning": explain_reason(r)} for r in reasons],
         "supplies": [dict(asdict(s), flag=s.flag) for s in supplies(attrs)],
         "firmware": attrs.get("printer-firmware-string-version") or attrs.get("printer-firmware-version", ""),
-        "web_page": attrs.get("printer-more-info", "") if "localhost" not in str(attrs.get("printer-more-info", "")) else "",
+        "web_page": attrs.get("printer-more-info", "")
+        if "localhost" not in str(attrs.get("printer-more-info", ""))
+        else "",
         "supplies_changed": _iso(attrs.get("marker-change-time")),
-        "supply_page": attrs.get("printer-supply-info-uri", "") if "localhost" not in str(attrs.get("printer-supply-info-uri", "")) else "",
+        "supply_page": attrs.get("printer-supply-info-uri", "")
+        if "localhost" not in str(attrs.get("printer-supply-info-uri", ""))
+        else "",
     }
 
 
@@ -203,6 +215,8 @@ def status(queue: str, *, live: bool = True) -> dict:
                 return summarize(get_attributes(dev.url), source=f"live from the printer ({dev.url})")
             except PrinterkitError:
                 pass
-    s = summarize(get_attributes(queue_uri(queue)), source="the print system's last reading (the printer did not answer live)")
+    s = summarize(
+        get_attributes(queue_uri(queue)), source="the print system's last reading (the printer did not answer live)"
+    )
     s["web_page"] = s["web_page"] or web_page_from_ppd(queue)
     return s

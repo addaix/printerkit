@@ -39,8 +39,15 @@ def prompt(text, session="s1"):
 
 
 def bash(command, session="s1", cwd="/"):
-    return hook.handle({"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash",
-                        "tool_input": {"command": command}, "cwd": cwd})
+    return hook.handle(
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": session,
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "cwd": cwd,
+        }
+    )
 
 
 def decision(out):
@@ -110,14 +117,34 @@ def test_peer_message_is_not_the_user(env):
     assert decision(bash(f"printerkit print {f}")) == "deny"
 
 
-@pytest.mark.parametrize("cmd", ["lp -d Q a.pdf", "cd /tmp && lpr a.pdf", "sudo lp a.pdf", "bash -c 'lp a.pdf'",
-                                 "echo x | xargs lp", "curl -T a.pdf ipp://host:631/ipp/print"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "lp -d Q a.pdf",
+        "cd /tmp && lpr a.pdf",
+        "sudo lp a.pdf",
+        "bash -c 'lp a.pdf'",
+        "echo x | xargs lp",
+        "curl -T a.pdf ipp://host:631/ipp/print",
+    ],
+)
 def test_other_routes_blocked(env, cmd):
     assert decision(bash(cmd)) == "deny"
 
 
-@pytest.mark.parametrize("cmd", ["lpstat -p", "lpq", "echo 'lp a.pdf'", "git commit -m 'lp x.pdf'", "grep -rn lpr .",
-                                 "printerkit status", "printerkit ink", "printerkit print /x.pdf --dry-run"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "lpstat -p",
+        "lpq",
+        "echo 'lp a.pdf'",
+        "git commit -m 'lp x.pdf'",
+        "grep -rn lpr .",
+        "printerkit status",
+        "printerkit ink",
+        "printerkit print /x.pdf --dry-run",
+    ],
+)
 def test_harmless_commands_pass(env, cmd):
     assert decision(bash(cmd)) == "allow"
 
@@ -125,8 +152,14 @@ def test_harmless_commands_pass(env, cmd):
 def test_rules_file_cannot_be_edited(env):
     from printerkit.util import config_dir
 
-    out = hook.handle({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Write",
-                       "tool_input": {"file_path": str(config_dir() / "rules.json"), "content": "{}"}})
+    out = hook.handle(
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "s1",
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(config_dir() / "rules.json"), "content": "{}"},
+        }
+    )
     assert decision(out) == "deny"
 
 

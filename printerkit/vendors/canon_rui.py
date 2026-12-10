@@ -76,8 +76,12 @@ def _save_profile(host: str, prof: dict):
 
 def _curl_certs(url: str) -> str:
     """The certificate chain curl saw for ``url`` (PEM text), read without verifying it."""
-    p = subprocess.run(["curl", "-sk", "-m", str(TIMEOUT), "-o", os.devnull, "-w", "%{certs}", url],
-                       capture_output=True, text=True, check=False)
+    p = subprocess.run(
+        ["curl", "-sk", "-m", str(TIMEOUT), "-o", os.devnull, "-w", "%{certs}", url],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     return p.stdout
 
 
@@ -104,7 +108,8 @@ def check_pin(host: str) -> str:
     elif prof["cert_sha256"] != fp:
         raise PrinterkitError(
             f"{host}'s certificate changed since it was pinned (was {prof['cert_sha256'][:16]}..., now {fp[:16]}...). "
-            "If the printer was reset or replaced, remove `cert_sha256` from its device profile; otherwise stop.")
+            "If the printer was reset or replaced, remove `cert_sha256` from its device profile; otherwise stop."
+        )
     return fp
 
 
@@ -113,13 +118,18 @@ def password_for(host: str) -> str:
     if pw:
         return pw
     if sys.platform == "darwin":
-        p = subprocess.run(["security", "find-generic-password", "-s", "printerkit", "-a", host, "-w"],
-                           capture_output=True, text=True, check=False)
+        p = subprocess.run(
+            ["security", "find-generic-password", "-s", "printerkit", "-a", host, "-w"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if p.returncode == 0 and p.stdout.strip():
             return p.stdout.strip()
     raise PrinterkitError(
         "the printer's web-page password is needed. Store it once in the keychain with: "
-        f"security add-generic-password -s printerkit -a {host} -w")
+        f"security add-generic-password -s printerkit -a {host} -w"
+    )
 
 
 class RemoteUI:
@@ -204,7 +214,9 @@ class RemoteUI:
             raise PrinterkitError(f"no direct call for {action!r} on Canon; use the guided path")
         prof = _load_profile(self.host)
         if action not in prof.get("probed_actions", []):
-            raise PrinterkitError(f"{action} was not found on this printer's web page (run `printerkit maintain probe` first)")
+            raise PrinterkitError(
+                f"{action} was not found on this printer's web page (run `printerkit maintain probe` first)"
+            )
         cgi, fields = ACTION_CGI[action]
         self.login()
         return self.post(f"/rui/{cgi}", fields)

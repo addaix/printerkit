@@ -51,7 +51,8 @@ def plan_claude(scope: str = "user") -> dict:
         changes.append("hook UserPromptSubmit -> printerkit guard")
     if not _has_hook(hooks.get("PreToolUse", []), cmd):
         hooks.setdefault("PreToolUse", []).append(
-            {"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": cmd, "timeout": 15}]})
+            {"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": cmd, "timeout": 15}]}
+        )
         changes.append(f"hook PreToolUse ({HOOK_MATCHER}) -> printerkit guard")
     links = []
     for kind, sub in (("skills", "skills"), ("agents", "agents")):
@@ -70,9 +71,12 @@ def install(harness: str, *, dry_run: bool = True, scope: str = "user") -> dict:
     if harness != "claude":
         raise ValueError("only 'claude' is automated so far; see harnesses/ for the others")
     plan = plan_claude(scope)
-    report = {"settings": plan["settings_path"], "hook_changes": plan["changes"],
-              "links": [f"{lk['to']} -> {lk['from']}{' (exists: skipped)' if lk['exists'] else ''}"
-                        for lk in plan["links"]], "dry_run": dry_run}
+    report = {
+        "settings": plan["settings_path"],
+        "hook_changes": plan["changes"],
+        "links": [f"{lk['to']} -> {lk['from']}{' (exists: skipped)' if lk['exists'] else ''}" for lk in plan["links"]],
+        "dry_run": dry_run,
+    }
     if dry_run:
         return report
     sp = Path(plan["settings_path"])
@@ -89,8 +93,14 @@ def install(harness: str, *, dry_run: bool = True, scope: str = "user") -> dict:
 
 
 def _canary(payload: dict) -> dict:
-    p = subprocess.run([sys.executable, "-m", "printerkit.guard.hook"], input=json.dumps(payload),
-                       capture_output=True, text=True, timeout=20, check=False)
+    p = subprocess.run(
+        [sys.executable, "-m", "printerkit.guard.hook"],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
     try:
         return json.loads(p.stdout) if p.stdout.strip() else {}
     except ValueError:
@@ -108,19 +118,37 @@ def doctor() -> list:
         out.append(f"{'ok' if ok else '!!'} {text}")
 
     plan = plan_claude("user")
-    check(not plan["changes"], "Claude Code hooks installed" + (f" (missing: {plan['changes']})" if plan["changes"] else ""))
+    check(
+        not plan["changes"],
+        "Claude Code hooks installed" + (f" (missing: {plan['changes']})" if plan["changes"] else ""),
+    )
     check(not [lk for lk in plan["links"] if not lk["exists"]], "skills and the printer agent linked")
-    deny = _canary({"hook_event_name": "PreToolUse", "session_id": "doctor", "tool_name": "Bash",
-                    "tool_input": {"command": "lp -d X /tmp/x.pdf"}})
+    deny = _canary(
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "doctor",
+            "tool_name": "Bash",
+            "tool_input": {"command": "lp -d X /tmp/x.pdf"},
+        }
+    )
     check(deny.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", "the guard blocks a raw `lp`")
-    calm = _canary({"hook_event_name": "PreToolUse", "session_id": "doctor", "tool_name": "Bash",
-                    "tool_input": {"command": "lpstat -p"}})
+    calm = _canary(
+        {
+            "hook_event_name": "PreToolUse",
+            "session_id": "doctor",
+            "tool_name": "Bash",
+            "tool_input": {"command": "lpstat -p"},
+        }
+    )
     check(not calm, "the guard lets `lpstat` through")
     reg = printers.load()
     check(bool(reg.get("printers")), f"printers registered: {', '.join(reg.get('printers', {})) or 'none'}")
     r = rules.load()
-    check(True, f"rules: mode {r['mode']}, {r['limits']['max_pages']} pages per request, "
-                f"{r['limits']['pages_per_day']} per day")
+    check(
+        True,
+        f"rules: mode {r['mode']}, {r['limits']['max_pages']} pages per request, "
+        f"{r['limits']['pages_per_day']} per day",
+    )
     for tool in ("lp", "lpstat", "ipptool", "curl"):
         check(shutil.which(tool) is not None, f"{tool} available")
     return out

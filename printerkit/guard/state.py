@@ -100,8 +100,10 @@ def close_pending(session: str, env=None):
 
 
 def mint_grant(fp: str, *, by: str, ttl_s: int, session: str = "", turn_id: str = "", words: str = "", env=None):
-    _write(_dir("grants", env) / f"{fp}.json",
-           {"fp": fp, "by": by, "session": session, "turn": turn_id, "words": words[:300], "expires": time.time() + ttl_s})
+    _write(
+        _dir("grants", env) / f"{fp}.json",
+        {"fp": fp, "by": by, "session": session, "turn": turn_id, "words": words[:300], "expires": time.time() + ttl_s},
+    )
 
 
 def take_grant(fp: str, env=None) -> dict:

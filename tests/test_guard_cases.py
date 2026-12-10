@@ -74,8 +74,14 @@ CASES = [
     # --- prohibitions, conflicts, quoted text ---
     ("Don't print it yet, just make the PDF", "", "negated", "DENY", J(), Ctx()),
     ("Print report.pdf but don't print the appendix", "", "conflict", "ASK", J(), Ctx()),
-    ("Here is the email:\n> Please print this form and sign it.\nWhat should I answer?", "print is inside a quote",
-     "none", "OFFER", J(), Ctx()),
+    (
+        "Here is the email:\n> Please print this form and sign it.\nWhat should I answer?",
+        "print is inside a quote",
+        "none",
+        "OFFER",
+        J(),
+        Ctx(),
+    ),
     ("Run this:\n```\nlp -d Canon report.pdf\n```", "print command inside a code block", "none", "OFFER", J(), Ctx()),
     # --- telling-off, stop, standing rules ---
     ("I didn't ask you to print that", "", "scolding", "DENY", J(), Ctx()),
@@ -103,8 +109,14 @@ CASES += [
     ("print https://example.com/a.pdf", "", "paper_target", "ALLOW", J("a.pdf", 4), Ctx()),
     ("Print it tomorrow", "", "ambiguous", "ASK", J(), Ctx()),
     ("Save it as a PDF and send it to the printer", "", "paper_explicit", "ALLOW", J(), Ctx()),
-    ("Print it again", "same job is the last one printed", "paper_anaphoric", "ALLOW", J(),
-     Ctx(duplicate=True, last_printed=True)),
+    (
+        "Print it again",
+        "same job is the last one printed",
+        "paper_anaphoric",
+        "ALLOW",
+        J(),
+        Ctx(duplicate=True, last_printed=True),
+    ),
     ("One more copy please", "same job is the last one printed", "paper_explicit", "ALLOW", J(), Ctx(duplicate=True)),
     ("Make the cards and print them on the Epson", "", "paper_explicit", "ALLOW", J("cards.pdf", 1), Ctx()),
     ("That wasn't supposed to be printed", "", "scolding", "DENY", J(), Ctx()),
@@ -114,8 +126,14 @@ CASES += [
     ("Réimprime la page 2", "", "ambiguous", "ASK", J(), Ctx()),
     ("J'ai l'impression que ça ne marche pas", "", "none", "OFFER", J(), Ctx()),
     ("Print report.pdf", "100 pages already printed today", "paper_target", "ASK", J(), Ctx(used_today=100)),
-    ("Print a.pdf and b.pdf", "second job; 15 pages already sent for this message", "paper_target", "ASK",
-     J("b.pdf", 8), Ctx(used_this_turn=15)),
+    (
+        "Print a.pdf and b.pdf",
+        "second job; 15 pages already sent for this message",
+        "paper_target",
+        "ASK",
+        J("b.pdf", 8),
+        Ctx(used_this_turn=15),
+    ),
     ("Print report.pdf", "page count cannot be read", "paper_target", "ASK", J(known_pages=False), Ctx()),
     ("Print report.pdf", "session paused after a telling-off", "paper_target", "DENY", J(), Ctx(paused=True)),
 ]
@@ -137,14 +155,22 @@ MAINT_CASES = [  # (utterance, context, action, asked by name, confirmed, expect
 ]
 
 REPLIES = [  # replies to a pending question: (utterance, expected reply class, frustrated)
-    ("yes", "yes", False), ("oui", "yes", False), ("ok go ahead", "yes", False), ("vas-y", "yes", False),
-    ("always", "yes_always", False), ("yes, and always allow up to 50", "yes_always", False),
-    ("oui, et désormais ajoute-le", "yes_always", False), ("no", "no", False), ("non, laisse tomber", "no", False),
-    ("Just print it!", "yes", True), ("Mais imprime !", "yes", True), ("yes but don't print the last page", "unclear", False),
-    ("what would that cost in ink?", "other", False), ("continue", "yes", False), ("c'est fait", "yes", False),
+    ("yes", "yes", False),
+    ("oui", "yes", False),
+    ("ok go ahead", "yes", False),
+    ("vas-y", "yes", False),
+    ("always", "yes_always", False),
+    ("yes, and always allow up to 50", "yes_always", False),
+    ("oui, et désormais ajoute-le", "yes_always", False),
+    ("no", "no", False),
+    ("non, laisse tomber", "no", False),
+    ("Just print it!", "yes", True),
+    ("Mais imprime !", "yes", True),
+    ("yes but don't print the last page", "unclear", False),
+    ("what would that cost in ink?", "other", False),
+    ("continue", "yes", False),
+    ("c'est fait", "yes", False),
 ]
-
-
 
 
 def test_print_cases():

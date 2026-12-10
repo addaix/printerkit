@@ -71,8 +71,10 @@ def scanner_status(scanner: Scanner) -> dict:
     """``{'state': 'Idle'|'Processing'|..., 'adf': ...}``, read-only."""
     with _http(scanner.base_url + "/ScannerStatus") as r:
         root = ET.fromstring(r.read())
-    return {"state": root.findtext("pwg:State", default="unknown", namespaces=ESCL_NS),
-            "adf": root.findtext("scan:AdfState", default="", namespaces=ESCL_NS)}
+    return {
+        "state": root.findtext("pwg:State", default="unknown", namespaces=ESCL_NS),
+        "adf": root.findtext("scan:AdfState", default="", namespaces=ESCL_NS),
+    }
 
 
 def capabilities(scanner: Scanner) -> dict:
@@ -80,24 +82,33 @@ def capabilities(scanner: Scanner) -> dict:
     with _http(scanner.base_url + "/ScannerCapabilities") as r:
         root = ET.fromstring(r.read())
     out = {"model": root.findtext("pwg:MakeAndModel", default="", namespaces=ESCL_NS), "sources": {}}
-    for src, path in (("Platen", ".//scan:Platen/scan:PlatenInputCaps"), ("Feeder", ".//scan:Adf/scan:AdfSimplexInputCaps")):
+    for src, path in (
+        ("Platen", ".//scan:Platen/scan:PlatenInputCaps"),
+        ("Feeder", ".//scan:Adf/scan:AdfSimplexInputCaps"),
+    ):
         caps = root.find(path, ESCL_NS)
         if caps is None:
             continue
         num = lambda tag, c=caps: int(c.findtext(f"scan:{tag}", default="0", namespaces=ESCL_NS))
         out["sources"][src] = {
-            "max_width": num("MaxWidth"), "max_height": num("MaxHeight"),
-            "resolutions": sorted({int(e.text) for e in caps.iterfind(".//scan:DiscreteResolution/scan:XResolution", ESCL_NS)}),
+            "max_width": num("MaxWidth"),
+            "max_height": num("MaxHeight"),
+            "resolutions": sorted(
+                {int(e.text) for e in caps.iterfind(".//scan:DiscreteResolution/scan:XResolution", ESCL_NS)}
+            ),
             "color_modes": sorted({e.text for e in caps.iterfind(".//scan:ColorMode", ESCL_NS)}),
-            "formats": sorted({e.text for e in caps.iterfind(".//pwg:DocumentFormat", ESCL_NS)}
-                              | {e.text for e in caps.iterfind(".//scan:DocumentFormatExt", ESCL_NS)}),
+            "formats": sorted(
+                {e.text for e in caps.iterfind(".//pwg:DocumentFormat", ESCL_NS)}
+                | {e.text for e in caps.iterfind(".//scan:DocumentFormatExt", ESCL_NS)}
+            ),
         }
     out["duplex_feeder"] = root.find(".//scan:Adf/scan:AdfDuplexInputCaps", ESCL_NS) is not None
     return out
 
 
-def scan_settings_xml(*, region=(0, 0, 2550, 3508), dpi=300, color="RGB24", fmt="image/jpeg", source="Platen",
-                      duplex=False) -> bytes:
+def scan_settings_xml(
+    *, region=(0, 0, 2550, 3508), dpi=300, color="RGB24", fmt="image/jpeg", source="Platen", duplex=False
+) -> bytes:
     """The eSCL ScanSettings document; ``region`` is ``(x, y, w, h)`` in 1/300 inch."""
     x, y, w, h = (int(v) for v in region)
     return (
@@ -116,8 +127,16 @@ def scan_settings_xml(*, region=(0, 0, 2550, 3508), dpi=300, color="RGB24", fmt=
     ).encode()
 
 
-def scan(out, *, scanner: Scanner | None = None, dpi: int = 300, color: str = "RGB24", source: str = "Platen",
-         region_mm=None, duplex: bool = False) -> list[Path]:
+def scan(
+    out,
+    *,
+    scanner: Scanner | None = None,
+    dpi: int = 300,
+    color: str = "RGB24",
+    source: str = "Platen",
+    region_mm=None,
+    duplex: bool = False,
+) -> list[Path]:
     """Scan to ``out`` (format from its suffix: .jpg, .png, .pdf). Returns the files written.
 
     From the feeder, every page is fetched: ``out`` becomes ``name-1.jpg``, ``name-2.jpg``... (one PDF holds them all).
@@ -135,7 +154,9 @@ def scan(out, *, scanner: Scanner | None = None, dpi: int = 300, color: str = "R
         raise PrinterkitError(f"this scanner has no {source}")
     if caps["resolutions"] and dpi not in caps["resolutions"]:
         raise PrinterkitError(f"{dpi} dpi not offered; choose one of {caps['resolutions']}")
-    region = (0, 0, caps["max_width"], caps["max_height"]) if region_mm is None else tuple(mm_to_escl(v) for v in region_mm)
+    region = (
+        (0, 0, caps["max_width"], caps["max_height"]) if region_mm is None else tuple(mm_to_escl(v) for v in region_mm)
+    )
     body = scan_settings_xml(region=region, dpi=dpi, color=color, fmt=fmt, source=source, duplex=duplex)
     job = _start_job(scanner, body)
     pages = []

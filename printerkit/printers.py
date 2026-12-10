@@ -84,8 +84,11 @@ def resolve(reg: dict, spec: str | None) -> str:
             return reg["default"]
         if len(printers) == 1:
             return next(iter(printers))
-        raise PrinterkitError("no default printer: name one, or set it with `printerkit printers default NAME`"
-                              if printers else "no printer registered yet: run `printerkit printers add`")
+        raise PrinterkitError(
+            "no default printer: name one, or set it with `printerkit printers default NAME`"
+            if printers
+            else "no printer registered yet: run `printerkit printers add`"
+        )
     s = spec.strip().lower()
     for name, p in printers.items():
         if s == name.lower() or s == p.get("queue", "").lower() or s in (a.lower() for a in p.get("aliases", [])):
@@ -128,8 +131,11 @@ def all_aliases(reg: dict) -> list:
 def add(reg: dict, name: str, *, queue: str, model: str = "", vendor: str = "", aliases=(), make_default=None) -> dict:
     printers = reg.setdefault("printers", {})
     entry = printers.get(name, {"rules": {}, "supplies": {"codes": {}, "links": {}}})
-    entry.update(queue=queue, model=model or entry.get("model", ""),
-                 vendor=vendor or entry.get("vendor") or vendor_of_model(model or queue))
+    entry.update(
+        queue=queue,
+        model=model or entry.get("model", ""),
+        vendor=vendor or entry.get("vendor") or vendor_of_model(model or queue),
+    )
     entry["aliases"] = sorted(set(entry.get("aliases", [])) | set(aliases))
     printers[name] = entry
     if make_default or (make_default is None and not reg.get("default")):

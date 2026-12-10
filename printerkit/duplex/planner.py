@@ -50,29 +50,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-Tray = Literal['upright', 'flat']
-Binding = Literal['long', 'short']
-Move = Literal['keep', 'book_flip', 'calendar_flip', 'spin_180']
-Order = Literal['normal', 'reverse']
+Tray = Literal["upright", "flat"]
+Binding = Literal["long", "short"]
+Move = Literal["keep", "book_flip", "calendar_flip", "spin_180"]
+Order = Literal["normal", "reverse"]
 
 # (needs face swap, needs top-down) -> move, from the reading pose
 _MOVES = {
-    (False, False): 'keep',
-    (False, True): 'spin_180',
-    (True, False): 'book_flip',
-    (True, True): 'calendar_flip',
+    (False, False): "keep",
+    (False, True): "spin_180",
+    (True, False): "book_flip",
+    (True, True): "calendar_flip",
 }
 
 # Klein four-group composition table: _COMPOSE[a][b] = "do a, then b"
 _COMPOSE = {
-    'keep': {'keep': 'keep', 'book_flip': 'book_flip',
-             'calendar_flip': 'calendar_flip', 'spin_180': 'spin_180'},
-    'book_flip': {'keep': 'book_flip', 'book_flip': 'keep',
-                  'calendar_flip': 'spin_180', 'spin_180': 'calendar_flip'},
-    'calendar_flip': {'keep': 'calendar_flip', 'book_flip': 'spin_180',
-                      'calendar_flip': 'keep', 'spin_180': 'book_flip'},
-    'spin_180': {'keep': 'spin_180', 'book_flip': 'calendar_flip',
-                 'calendar_flip': 'book_flip', 'spin_180': 'keep'},
+    "keep": {"keep": "keep", "book_flip": "book_flip", "calendar_flip": "calendar_flip", "spin_180": "spin_180"},
+    "book_flip": {"keep": "book_flip", "book_flip": "keep", "calendar_flip": "spin_180", "spin_180": "calendar_flip"},
+    "calendar_flip": {
+        "keep": "calendar_flip",
+        "book_flip": "spin_180",
+        "calendar_flip": "keep",
+        "spin_180": "book_flip",
+    },
+    "spin_180": {"keep": "spin_180", "book_flip": "calendar_flip", "calendar_flip": "book_flip", "spin_180": "keep"},
 }
 
 
@@ -118,7 +119,7 @@ class PaperPath:
 @dataclass(frozen=True)
 class Document:
     n_pages: int
-    binding: Binding = 'long'
+    binding: Binding = "long"
 
 
 @dataclass(frozen=True)
@@ -132,12 +133,10 @@ class DuplexPlan:
     notes: tuple[str, ...] = ()
 
 
-def plan(
-    printer: PaperPath, doc: Document, *, first_pass_reversed: bool = False
-) -> DuplexPlan:
+def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool = False) -> DuplexPlan:
     """Compute the manual duplex procedure. See module docstring for examples."""
     if doc.n_pages < 2:
-        raise ValueError('Manual duplex needs at least 2 pages.')
+        raise ValueError("Manual duplex needs at least 2 pages.")
 
     # --- Move (face x edge), from the reading pose ------------------------
     # Reading pose: printed side toward the user, text upright.
@@ -147,9 +146,9 @@ def plan(
     face_swap = printer.prints_side_facing_up
     # Which edge must lead: the front page's top edge, for long-edge binding on
     # a printer that feeds the page top first. Each 'no' flips the answer.
-    front_top_leads = printer.page_top_leads == (doc.binding == 'long')
+    front_top_leads = printer.page_top_leads == (doc.binding == "long")
     # Leading edge as held: upright tray -> bottom edge; flat tray -> top edge.
-    top_down = (printer.tray == 'upright') == front_top_leads
+    top_down = (printer.tray == "upright") == front_top_leads
     move: Move = _MOVES[(face_swap, top_down)]
 
     # --- Order: count reversals --------------------------------------------
@@ -166,31 +165,31 @@ def plan(
     # Feeding from the bottom of the stack reverses once more.
     if not printer.feeds_top_sheet:
         reversals += 1
-    second: Order = 'normal' if reversals % 2 == 0 else 'reverse'
+    second: Order = "normal" if reversals % 2 == 0 else "reverse"
 
     # --- Parity ---------------------------------------------------------------
     odd = doc.n_pages % 2 == 1
     if not odd:
         odd_handling = None
-    elif second == 'normal':
-        odd_handling = 'remove_leftover_after'
+    elif second == "normal":
+        odd_handling = "remove_leftover_after"
     else:
-        odd_handling = 'set_aside_last_sheet_before'
+        odd_handling = "set_aside_last_sheet_before"
 
-    first: Order = 'reverse' if first_pass_reversed else 'normal'
-    steps = [f'print_odd_{first}', 'hold_readable']
-    if odd_handling == 'set_aside_last_sheet_before':
-        steps.append('set_aside_last_sheet_before')
-    steps += [f'move_{move}', f'load_{printer.tray}_tray', f'print_even_{second}']
-    if odd_handling == 'remove_leftover_after':
-        steps.append('remove_leftover_after')
-    steps.append('check_result')
+    first: Order = "reverse" if first_pass_reversed else "normal"
+    steps = [f"print_odd_{first}", "hold_readable"]
+    if odd_handling == "set_aside_last_sheet_before":
+        steps.append("set_aside_last_sheet_before")
+    steps += [f"move_{move}", f"load_{printer.tray}_tray", f"print_even_{second}"]
+    if odd_handling == "remove_leftover_after":
+        steps.append("remove_leftover_after")
+    steps.append("check_result")
 
     notes = []
-    if doc.binding == 'short':
-        notes.append('Short-edge binding: the back is printed head-to-tail (notepad style).')
+    if doc.binding == "short":
+        notes.append("Short-edge binding: the back is printed head-to-tail (notepad style).")
     if not printer.page_top_leads:
-        notes.append('This printer feeds the page bottom first; verify with the corner-mark test.')
+        notes.append("This printer feeds the page bottom first; verify with the corner-mark test.")
 
     return DuplexPlan(
         move=move,
@@ -205,17 +204,17 @@ def plan(
 
 # Ready-made archetypes (typical values; always confirm with the corner-mark test)
 ARCHETYPES = {
-    'rear_feed_inkjet': PaperPath('upright', prints_side_facing_up=True, output_face_up=True),
-    'cassette_laser_face_down': PaperPath('flat', prints_side_facing_up=False, output_face_up=False),
-    'cassette_inkjet_face_up': PaperPath('flat', prints_side_facing_up=False, output_face_up=True),
-    'manual_slot_laser_face_down': PaperPath('flat', prints_side_facing_up=True, output_face_up=False),
+    "rear_feed_inkjet": PaperPath("upright", prints_side_facing_up=True, output_face_up=True),
+    "cassette_laser_face_down": PaperPath("flat", prints_side_facing_up=False, output_face_up=False),
+    "cassette_inkjet_face_up": PaperPath("flat", prints_side_facing_up=False, output_face_up=True),
+    "manual_slot_laser_face_down": PaperPath("flat", prints_side_facing_up=True, output_face_up=False),
 }
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import doctest
 
     print(doctest.testmod())
     for name, pp in ARCHETYPES.items():
         p = plan(pp, Document(5))
-        print(f'{name:30s} move={p.move:14s} 2nd={p.second_pass_order:8s} odd={p.odd_page_handling}')
+        print(f"{name:30s} move={p.move:14s} 2nd={p.second_pass_order:8s} odd={p.odd_page_handling}")

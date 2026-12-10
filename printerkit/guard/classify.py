@@ -23,14 +23,63 @@ from dataclasses import dataclass, field
 DEFAULT_RULES = {
     "max_pages": 20,
     "printable_extensions": [
-        "pdf", "ps", "doc", "docx", "odt", "rtf", "pages", "xls", "xlsx", "ods", "numbers", "ppt", "pptx", "odp",
-        "key", "png", "jpg", "jpeg", "tif", "tiff", "heic", "bmp", "gif", "webp",
+        "pdf",
+        "ps",
+        "doc",
+        "docx",
+        "odt",
+        "rtf",
+        "pages",
+        "xls",
+        "xlsx",
+        "ods",
+        "numbers",
+        "ppt",
+        "pptx",
+        "odp",
+        "key",
+        "png",
+        "jpg",
+        "jpeg",
+        "tif",
+        "tiff",
+        "heic",
+        "bmp",
+        "gif",
+        "webp",
     ],
-    "type_words": ["pdf", "pdfs", "docx", "word document", "word doc", "document word", "powerpoint", "pptx",
-                   "xlsx", "jpeg", "jpg", "png"],
-    "paper_nouns": ["letter", "invoice", "photo", "boarding pass", "lettre", "facture", "courrier",
-                    "carte d'embarquement", "attestation"],
-    "printer_aliases": ["canon", "epson", "brother", "hp", "printer"],  # extended at run time from the installed printers
+    "type_words": [
+        "pdf",
+        "pdfs",
+        "docx",
+        "word document",
+        "word doc",
+        "document word",
+        "powerpoint",
+        "pptx",
+        "xlsx",
+        "jpeg",
+        "jpg",
+        "png",
+    ],
+    "paper_nouns": [
+        "letter",
+        "invoice",
+        "photo",
+        "boarding pass",
+        "lettre",
+        "facture",
+        "courrier",
+        "carte d'embarquement",
+        "attestation",
+    ],
+    "printer_aliases": [
+        "canon",
+        "epson",
+        "brother",
+        "hp",
+        "printer",
+    ],  # extended at run time from the installed printers
     "trigger_mode": "printable_target",  # or "explicit_device", or "ask_always"
 }
 
@@ -78,10 +127,14 @@ _DATA_NOUNS = (
     r"|number of pages|something|anything|hello|valeur|valeurs|resultat|resultats|sortie|contenu|variable|liste"
     r"|erreur|erreurs|chemin|ligne|lignes|somme|taille|nom|noms|texte|nombre|reponse|resume|tableau|metadonnees"
 )
-_DET = (r"(?:the |a |an |all |each |every |its |their |my |your |this |that |those |these |me |out |"
-        r"le |la |les |l'|un |une |des |ce |cette |ces |son |sa |ses |moi |nous )*")
-_ADJ = (r"(?:first |last |top |next |current |full |whole |entire |raw |final |total |actual |new |old |"
-        r"premiere?s? |derniere?s? |\d+ )*")
+_DET = (
+    r"(?:the |a |an |all |each |every |its |their |my |your |this |that |those |these |me |out |"
+    r"le |la |les |l'|un |une |des |ce |cette |ces |son |sa |ses |moi |nous )*"
+)
+_ADJ = (
+    r"(?:first |last |top |next |current |full |whole |entire |raw |final |total |actual |new |old |"
+    r"premiere?s? |derniere?s? |\d+ )*"
+)
 _PRINT_DATA = re.compile(r"\b(?:re)?(?:print|imprim\w*)\b[ -]" + _DET + _ADJ + _DET + r"(?:" + _DATA_NOUNS + r")\b")
 
 _SCREEN_SINK = re.compile(
@@ -100,10 +153,14 @@ _CODE_CONTEXT = re.compile(
     r"|terminal|traceback|exception|regex|fonction|boucle|methode)\b|\[code\]"
 )
 
-_FILLER_EN = (r"(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|thanks|thank you|perfect|good|nice|now|then|so|and|also|please"
-              r"|pls|alright|right|well|hey|hi|cool|fine|done|next|finally|first|just|simply|kindly)\b[\s,!:]*)*")
-_FILLER_FR = (r"(?:(?:ok|oui|ouais|d'accord|super|merci|parfait|bon|bien|alors|maintenant|puis|et|aussi|stp|svp"
-              r"|s'il te plait|vas-y|allez|ensuite|enfin|donc|tiens|mais)\b[\s,!:]*)*")
+_FILLER_EN = (
+    r"(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|thanks|thank you|perfect|good|nice|now|then|so|and|also|please"
+    r"|pls|alright|right|well|hey|hi|cool|fine|done|next|finally|first|just|simply|kindly)\b[\s,!:]*)*"
+)
+_FILLER_FR = (
+    r"(?:(?:ok|oui|ouais|d'accord|super|merci|parfait|bon|bien|alors|maintenant|puis|et|aussi|stp|svp"
+    r"|s'il te plait|vas-y|allez|ensuite|enfin|donc|tiens|mais)\b[\s,!:]*)*"
+)
 _REQ_EN = re.compile(
     r"(?:(?:^|,)\W*" + _FILLER_EN + r"(?:go ahead and |let's |lets )?(?:re)?print\b)"
     r"|\b(?:can|could|would|will) you (?:please |kindly |also |just |now |go ahead and )*(?:re)?print\b"
@@ -130,10 +187,14 @@ _NOT_REQUEST = re.compile(  # first person, auxiliaries, conditionals: someone p
     r"|\b(?:ai|as|a|avons|avez|ont|ete|est|sont|deja|t'ai|l'ai|l'as|l'a) (?:pas |deja |bien |tout )?imprime\b"
     r"|\bpour (?:l'|les |la |le )?imprimer\b"
 )
-_HOW = re.compile(r"\bhow (?:do|can|could|should|to|would|does)\b.{0,40}\bprint|\bcomment\b.{0,30}\bimprim"
-                  r"|\b(?:are you able|is it possible) to print\b|\bwhy (?:does|do|is|won't|doesn't)\b.{0,30}\bprint")
-_DEFER = re.compile(r"\b(?:print|imprim\w*)\b.{0,40}\b(?:later|tomorrow|tonight|next week|afterwards|eventually"
-                    r"|plus tard|demain|ce soir)\b|\b(?:later|tomorrow|plus tard|demain)\b.{0,20}\b(?:print|imprim)")
+_HOW = re.compile(
+    r"\bhow (?:do|can|could|should|to|would|does)\b.{0,40}\bprint|\bcomment\b.{0,30}\bimprim"
+    r"|\b(?:are you able|is it possible) to print\b|\bwhy (?:does|do|is|won't|doesn't)\b.{0,30}\bprint"
+)
+_DEFER = re.compile(
+    r"\b(?:print|imprim\w*)\b.{0,40}\b(?:later|tomorrow|tonight|next week|afterwards|eventually"
+    r"|plus tard|demain|ce soir)\b|\b(?:later|tomorrow|plus tard|demain)\b.{0,20}\b(?:print|imprim)"
+)
 
 _DEVICE_BASE = (
     r"printers?|on paper|to paper|paper cop(?:y|ies)|hard ?cop(?:y|ies)|physical cop(?:y|ies)|print-?outs?"
@@ -154,9 +215,11 @@ _DEVICE_REQ_FRAMES = (
     r"|\b(?:je veux|j'aimerais|il me faut|donne-moi|fais-moi|sors-moi)\b.{0,25}\b(?:copie papier|version papier|tirage|exemplaire)\b"
 )
 
-_STOP = re.compile(r"\b(?:stop|cancel|abort|kill|halt)\b.{0,20}\b(?:print\w*|the job|the queue)\b(?!.{0,20}\b(?:without|unless)\b)"
-                   r"|\b(?:arrete|stoppe|annule)\w*\b.{0,20}\b(?:d'imprim\w*|l'impression|le tirage|les impressions)\b"
-                   r"(?!.{0,20}\bsans\b)")
+_STOP = re.compile(
+    r"\b(?:stop|cancel|abort|kill|halt)\b.{0,20}\b(?:print\w*|the job|the queue)\b(?!.{0,20}\b(?:without|unless)\b)"
+    r"|\b(?:arrete|stoppe|annule)\w*\b.{0,20}\b(?:d'imprim\w*|l'impression|le tirage|les impressions)\b"
+    r"(?!.{0,20}\bsans\b)"
+)
 _SCOLD = re.compile(
     r"\b(?:did not|didn't|didnt|never) (?:ask|tell|told|want|say|said)\b.{0,40}\bprint"
     r"|\bwhy (?:did|have|are|would) you print|\bwhy (?:was|is) (?:this|that|it) (?:being )?print(?:ed|ing)"
@@ -182,7 +245,9 @@ _NEGATED = re.compile(
     r"|\bsans (?:l'|les |rien )?imprimer\b|\bpas (?:besoin|la peine) d'imprimer\b|\bpas d'impression\b|\bimprime pas\b"
 )
 _PRINT_VERB = re.compile(r"\b(?:re)?print\b|\b(?:re)?imprim(?:e|es|er|ez|ons)\b")  # an order form; not printed/printing
-_STATUS_Q = re.compile(r"\bdid (?:it|that|this|they|the \w+) print\b|\b(?:est-ce que|ca) (?:c'est|s'est|a) (?:bien )?imprim")
+_STATUS_Q = re.compile(
+    r"\bdid (?:it|that|this|they|the \w+) print\b|\b(?:est-ce que|ca) (?:c'est|s'est|a) (?:bien )?imprim"
+)
 
 _ANY_FILE = re.compile(r"(?:[\w\-~]+/)*[\w\-]+\.[a-z][a-z0-9]{1,4}\b")
 
@@ -195,20 +260,62 @@ _ANAPHOR = re.compile(
     r"|\b(?:re)?imprime(?:z)?(?:-le|-la|-les|-moi ca|-moi tout|-moi)?(?: (?:le|la|les|ca|tout|les deux|le fichier"
     r"|le document|la feuille|les fichiers))?(?: (?:stp|svp|s'il te plait|maintenant|aussi|encore|c'est tout))*\W*$"
 )
-_AGAIN = re.compile(r"\b(?:again|another|one more|once more|reprint|redo|second copy|extra copy)\b"
-                    r"|\b(?:encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau|refais)\b")
+_AGAIN = re.compile(
+    r"\b(?:again|another|one more|once more|reprint|redo|second copy|extra copy)\b"
+    r"|\b(?:encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau|refais)\b"
+)
 
-_YES = re.compile(r"^\W*(?:" + "|".join([  # noqa: FLY002 - a word list reads better as a list
-    r"y", r"yes", r"yep", r"yeah", r"yup", r"ok", r"okay", r"sure", r"go", r"go ahead", r"go for it", r"do it",
-    r"please do", r"confirm", r"confirmed", r"proceed", r"fine", r"print", r"print it", r"continue", r"done",
-    r"oui", r"ouais", r"d'accord", r"dac", r"vas-y", r"allez-y", r"imprime", r"imprime-le", r"lance", r"confirme",
-    r"je confirme", r"c'est bon", r"c'est fait", r"fais-le", r"bien sur"]) + r")\b")
-_NO = re.compile(r"\b(?:no|nope|nah|don't|do not|cancel|stop|never ?mind|not now|forget it|skip|wait|hold on|non|nan"
-                 r"|annule|laisse tomber|pas maintenant|oublie|attends|surtout pas)\b")
-_ALWAYS = re.compile(r"\b(?:always|from now on|every time|change the rule|raise it|add it|permanently|toujours"
-                     r"|desormais|dorenavant|a l'avenir|change la regle|a chaque fois)\b")
-_FRUSTRATED = re.compile(r"\b(?:just|already|i said|i told you|of course|obviously|mais|je t'ai dit|evidemment"
-                         r"|bien sur que)\b|!!")
+_YES_WORDS = (
+    r"y",
+    r"yes",
+    r"yep",
+    r"yeah",
+    r"yup",
+    r"ok",
+    r"okay",
+    r"sure",
+    r"go",
+    r"go ahead",
+    r"go for it",
+    r"do it",
+    r"please do",
+    r"confirm",
+    r"confirmed",
+    r"proceed",
+    r"fine",
+    r"print",
+    r"print it",
+    r"continue",
+    r"done",
+    r"oui",
+    r"ouais",
+    r"d'accord",
+    r"dac",
+    r"vas-y",
+    r"allez-y",
+    r"imprime",
+    r"imprime-le",
+    r"lance",
+    r"confirme",
+    r"je confirme",
+    r"c'est bon",
+    r"c'est fait",
+    r"fais-le",
+    r"bien sur",
+)
+_YES = re.compile(r"^\W*(?:" + "|".join(_YES_WORDS) + r")\b")
+_NO = re.compile(
+    r"\b(?:no|nope|nah|don't|do not|cancel|stop|never ?mind|not now|forget it|skip|wait|hold on|non|nan"
+    r"|annule|laisse tomber|pas maintenant|oublie|attends|surtout pas)\b"
+)
+_ALWAYS = re.compile(
+    r"\b(?:always|from now on|every time|change the rule|raise it|add it|permanently|toujours"
+    r"|desormais|dorenavant|a l'avenir|change la regle|a chaque fois)\b"
+)
+_FRUSTRATED = re.compile(
+    r"\b(?:just|already|i said|i told you|of course|obviously|mais|je t'ai dit|evidemment"
+    r"|bien sur que)\b|!!"
+)
 
 
 @dataclass
@@ -228,21 +335,41 @@ def _target_regexes(rules):
     exts = "|".join(sorted(map(re.escape, rules["printable_extensions"]), key=len, reverse=True))
     files = re.compile(r"[\w\-./~\\:()%+@\[\]]*\w\.(?:" + exts + r")\b")
     words = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, rules["type_words"]), key=len, reverse=True)) + r")\b")
-    nouns = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, map(_fold, rules["paper_nouns"])), key=len,
-                                                  reverse=True)) + r")s?\b") if rules["paper_nouns"] else None
+    nouns = (
+        re.compile(
+            r"\b(?:"
+            + "|".join(sorted(map(re.escape, map(_fold, rules["paper_nouns"])), key=len, reverse=True))
+            + r")s?\b"
+        )
+        if rules["paper_nouns"]
+        else None
+    )
     return files, words, nouns
 
 
 def _device_regexes(rules):
     aliases = "|".join(map(re.escape, rules["printer_aliases"])) or r"\b\B"
-    device = re.compile(r"\b(?:" + _DEVICE_BASE + r"|(?:on|to|with|sur|a|avec) (?:the |my |la |l'|le |mon )?(?:"
-                        + aliases + r"))\b")
+    device = re.compile(
+        r"\b(?:" + _DEVICE_BASE + r"|(?:on|to|with|sur|a|avec) (?:the |my |la |l'|le |mon )?(?:" + aliases + r"))\b"
+    )
     frames = re.compile(_DEVICE_REQ_FRAMES % (aliases, aliases))
     return device, frames
 
 
-_RANK = ["stop", "scolding", "standing_rule", "conflict", "negated", "paper_explicit", "paper_target",
-         "paper_anaphoric", "ambiguous", "info", "screen", "none"]
+_RANK = [
+    "stop",
+    "scolding",
+    "standing_rule",
+    "conflict",
+    "negated",
+    "paper_explicit",
+    "paper_target",
+    "paper_anaphoric",
+    "ambiguous",
+    "info",
+    "screen",
+    "none",
+]
 
 
 def _clause(clause, rules, rx):
@@ -282,15 +409,22 @@ def _clause(clause, rules, rx):
     if targets:
         return Verdict("paper_target", "", "names a printable file", targets=targets)
     if nouns is not None and nouns.search(masked):
-        return Verdict("paper_target", "", "names a thing that only exists on paper",
-                       targets=[nouns.search(masked).group(0)])
+        return Verdict(
+            "paper_target", "", "names a thing that only exists on paper", targets=[nouns.search(masked).group(0)]
+        )
     other = _ANY_FILE.search(masked)
     if other:
-        return Verdict("ambiguous", "extension_not_printable", "names a file whose type is not on the printable list",
-                       targets=[other.group(0)])
+        return Verdict(
+            "ambiguous",
+            "extension_not_printable",
+            "names a file whose type is not on the printable list",
+            targets=[other.group(0)],
+        )
     if _ANAPHOR.search(masked) and len(masked.split()) <= 12:
         return Verdict("paper_anaphoric", "", "says 'print it' without naming what")
-    return Verdict("ambiguous", "no_printer_word_or_file", "says print, but names neither printer, paper nor a printable file")
+    return Verdict(
+        "ambiguous", "no_printer_word_or_file", "says print, but names neither printer, paper nor a printable file"
+    )
 
 
 def classify(prompt, rules=None):
@@ -298,8 +432,11 @@ def classify(prompt, rules=None):
     rules = DEFAULT_RULES if rules is None else rules
     rx = _target_regexes(rules) + _device_regexes(rules)
     text = own_words(prompt)
-    clauses = [c.strip() for c in re.split(
-        r"[.!?;:]+(?=\s|$)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+", text) if c.strip()]
+    clauses = [
+        c.strip()
+        for c in re.split(r"[.!?;:]+(?=\s|$)|\n+|,\s+(?=(?:and|then|et|puis|but|mais)\b)|\s+(?:but|mais)\s+", text)
+        if c.strip()
+    ]
     verdicts = [_clause(c, rules, rx) for c in clauses] or [Verdict("none")]
     kinds = {v.kind for v in verdicts}
     if "negated" in kinds and kinds & {"paper_explicit", "paper_target", "paper_anaphoric"}:
@@ -308,9 +445,11 @@ def classify(prompt, rules=None):
         verdicts = [v for v in verdicts if v.kind not in ("stop", "scolding", "standing_rule")] or [Verdict("none")]
     best = min(verdicts, key=lambda v: _RANK.index(v.kind))
     best.again = bool(_AGAIN.search(text))
-    best.numbers = re.findall(r"\b\d+\b", text) + [w for w in ("two", "three", "four", "five", "deux", "trois",
-                                                               "quatre", "cinq", "both", "les deux")
-                                                    if re.search(r"\b" + w + r"\b", text)]
+    best.numbers = re.findall(r"\b\d+\b", text) + [
+        w
+        for w in ("two", "three", "four", "five", "deux", "trois", "quatre", "cinq", "both", "les deux")
+        if re.search(r"\b" + w + r"\b", text)
+    ]
     return best
 
 
@@ -339,19 +478,43 @@ def classify_reply(prompt, *, max_words=12):
 # --------------------------------------------------------------------------------------------------------------------
 
 MAINTENANCE = [  # (action, tier, names) - most expensive first, so "deep cleaning" is not read as "cleaning"
-    ("ink_flush", 4, r"ink flush|system cleaning|power cleaning|purge (?:d'encre|de l'encre|des encres)|rincage d'encre"),
+    (
+        "ink_flush",
+        4,
+        r"ink flush|system cleaning|power cleaning|purge (?:d'encre|de l'encre|des encres)|rincage d'encre",
+    ),
     ("deep_cleaning", 3, r"deep[- ](?:print ?head )?clean\w*|nettoyage (?:en profondeur|approfondi|intensif)"),
-    ("cleaning", 2, (r"(?:print ?head |head |nozzle )?cleaning|clean (?:the |my )?(?:print ?)?(?:heads?|nozzles)"
-                     r"|nettoy\w* (?:des |les |la |de la )?(?:tetes?|buses)|nettoyage")),
-    ("alignment", 1, r"(?:print ?)?head alignment|align (?:the |my )?(?:print ?)?heads?|alignement (?:des |de la )?tetes?"),
-    ("nozzle_check", 1, (r"nozzle (?:check|test)(?: pattern)?|(?:verification|test|controle) des buses"
-                         r"|motif de (?:verification|controle)")),
+    (
+        "cleaning",
+        2,
+        (
+            r"(?:print ?head |head |nozzle )?cleaning|clean (?:the |my )?(?:print ?)?(?:heads?|nozzles)"
+            r"|nettoy\w* (?:des |les |la |de la )?(?:tetes?|buses)|nettoyage"
+        ),
+    ),
+    (
+        "alignment",
+        1,
+        r"(?:print ?)?head alignment|align (?:the |my )?(?:print ?)?heads?|alignement (?:des |de la )?tetes?",
+    ),
+    (
+        "nozzle_check",
+        1,
+        (
+            r"nozzle (?:check|test)(?: pattern)?|(?:verification|test|controle) des buses"
+            r"|motif de (?:verification|controle)"
+        ),
+    ),
     ("test_page", 1, r"test page|page de test|blank page|page blanche"),
 ]
-_MAINT_VERB = (r"(?:run|do|perform|start|launch|print|execute|try|trigger|lance|lancer|fais|faire|effectue|effectuer"
-               r"|imprime|imprimer|demarre|execute|refais)")
-_MAINT_REQ = (r"(?:(?:^|,)\W*" + _FILLER_EN + _FILLER_FR + r"|\b(?:can|could|would|will) you (?:please |now |just )*"
-              r"|\b(?:please|pls|go ahead and|and|then|et|puis|tu peux|peux-tu|pourrais-tu) )")
+_MAINT_VERB = (
+    r"(?:run|do|perform|start|launch|print|execute|try|trigger|lance|lancer|fais|faire|effectue|effectuer"
+    r"|imprime|imprimer|demarre|execute|refais)"
+)
+_MAINT_REQ = (
+    r"(?:(?:^|,)\W*" + _FILLER_EN + _FILLER_FR + r"|\b(?:can|could|would|will) you (?:please |now |just )*"
+    r"|\b(?:please|pls|go ahead and|and|then|et|puis|tu peux|peux-tu|pourrais-tu) )"
+)
 
 
 def classify_maintenance(prompt):
@@ -364,8 +527,11 @@ def classify_maintenance(prompt):
         asked = bool(
             re.search(_MAINT_REQ + _MAINT_VERB + r"\b.{0,40}\b(?:" + names + r")\b", text)
             or re.search(_MAINT_REQ + r"(?:" + names + r")\b", text)  # "clean the print head", "nettoie les buses"
-        ) and not re.search(r"\b(?:should|shall|do i need|would it help|faut-il|est-ce qu'il faut|dois-je|how|comment"
-                            r"|don't|do not|ne \w+ pas|sans|without|before|avant)\b", text)
+        ) and not re.search(
+            r"\b(?:should|shall|do i need|would it help|faut-il|est-ce qu'il faut|dois-je|how|comment"
+            r"|don't|do not|ne \w+ pas|sans|without|before|avant)\b",
+            text,
+        )
         return action, tier, asked
     return None, 0, False
 
@@ -384,6 +550,7 @@ def maintenance_gate(tier, asked, *, confirmed="", prerequisites_met=True):
 # --------------------------------------------------------------------------------------------------------------------
 # The gate: what happens when an agent tries to print, given the verdict on the user's own latest message
 # --------------------------------------------------------------------------------------------------------------------
+
 
 @dataclass
 class Job:
@@ -468,8 +635,11 @@ def gate(verdict, job=None, ctx=None, rules=None):
         return "OFFER", "not_asked"
     if not job.known_pages:
         return "ASK", "page_count_unknown"
-    if job.copies > 1 and str(job.copies) not in verdict.numbers and not (
-            job.copies == 2 and {"two", "deux", "both", "les deux"} & set(verdict.numbers)):
+    if (
+        job.copies > 1
+        and str(job.copies) not in verdict.numbers
+        and not (job.copies == 2 and {"two", "deux", "both", "les deux"} & set(verdict.numbers))
+    ):
         return "ASK", "copies_not_stated"
     if ctx.used_this_turn + job.total > rules["max_pages"]:
         return "ASK", "over_page_limit"
@@ -481,4 +651,3 @@ def gate(verdict, job=None, ctx=None, rules=None):
 # --------------------------------------------------------------------------------------------------------------------
 # The test table: (utterance, context note, expected verdict, expected outcome if the agent then tries to print, job, ctx)
 # --------------------------------------------------------------------------------------------------------------------
-

@@ -108,13 +108,21 @@ def crawl(seeds, out_dir, *, in_scope, root_url, delay=DEFAULT_DELAY, max_files=
         seen.add(url)
         old = previous.get(url, {})
         status, body, headers = _get(url, etag=old.get("etag"), modified=old.get("last_modified"))
-        rel = urllib.parse.unquote(url[len(root_url):]) if url.startswith(root_url) else urllib.parse.quote(url, safe="")
+        rel = (
+            urllib.parse.unquote(url[len(root_url) :]) if url.startswith(root_url) else urllib.parse.quote(url, safe="")
+        )
         if status == 304 and old.get("sha256"):
             files[url] = dict(old, checked=_now())
             body = (out_dir / old["path"]).read_bytes() if (out_dir / old["path"]).exists() else b""
         elif status == 200 and not _looks_like_error_page(body, url):
-            files[url] = {"path": rel, "sha256": _store(out_dir, rel, body), "bytes": len(body),
-                          "etag": headers.get("ETag", ""), "last_modified": headers.get("Last-Modified", ""), "checked": _now()}
+            files[url] = {
+                "path": rel,
+                "sha256": _store(out_dir, rel, body),
+                "bytes": len(body),
+                "etag": headers.get("ETag", ""),
+                "last_modified": headers.get("Last-Modified", ""),
+                "checked": _now(),
+            }
         else:
             files[url] = {"error": f"HTTP {status}"}
             continue
@@ -131,8 +139,17 @@ def _now():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def fetch(vendor: str, model: str, *, source: str = "auto", urls=None, lang: str = "EN", env=None,
-          delay: float = DEFAULT_DELAY, max_files: int = MAX_FILES) -> dict:
+def fetch(
+    vendor: str,
+    model: str,
+    *,
+    source: str = "auto",
+    urls=None,
+    lang: str = "EN",
+    env=None,
+    delay: float = DEFAULT_DELAY,
+    max_files: int = MAX_FILES,
+) -> dict:
     """Fetch (or refresh) a model's manual into the user's data folder; returns the change report."""
     d = manual_dir(vendor, model, env=env)
     man_path = d / "manifest.json"
@@ -143,19 +160,41 @@ def fetch(vendor: str, model: str, *, source: str = "auto", urls=None, lang: str
     if source == "canon-ij":
         q = urllib.parse.quote(model)
         scope = lambda u: u.startswith(CANON_ROOT) and q in u and f"/{lang}/" in u
-        files = crawl(canon_seed_urls(model, lang=lang), d / "web", in_scope=scope, root_url=CANON_ROOT,
-                      delay=delay, max_files=max_files, previous=previous)
+        files = crawl(
+            canon_seed_urls(model, lang=lang),
+            d / "web",
+            in_scope=scope,
+            root_url=CANON_ROOT,
+            delay=delay,
+            max_files=max_files,
+            previous=previous,
+        )
     elif source == "url":
         urls = list(urls or old.get("urls") or [])
         if not urls:
             raise PrinterkitError("give the manual's URL(s): printerkit manuals fetch VENDOR MODEL --url URL")
-        files = crawl(urls, d / "files", in_scope=lambda u: False, root_url="\x00", delay=delay,
-                      max_files=max_files, previous=previous)
+        files = crawl(
+            urls,
+            d / "files",
+            in_scope=lambda u: False,
+            root_url="\x00",
+            delay=delay,
+            max_files=max_files,
+            previous=previous,
+        )
     else:
         raise PrinterkitError(f"unknown manual source {source!r} (canon-ij, url)")
     report = diff(previous, files)
-    manifest = {"vendor": vendor, "model": model, "source": source, "lang": lang, "urls": urls or [],
-                "fetched": _now(), "files": files, "last_change": report if report["changed_any"] else old.get("last_change")}
+    manifest = {
+        "vendor": vendor,
+        "model": model,
+        "source": source,
+        "lang": lang,
+        "urls": urls or [],
+        "fetched": _now(),
+        "files": files,
+        "last_change": report if report["changed_any"] else old.get("last_change"),
+    }
     d.mkdir(parents=True, exist_ok=True)
     man_path.write_text(json.dumps(manifest, indent=1))
     if source == "canon-ij":
@@ -171,8 +210,14 @@ def diff(old: dict, new: dict) -> dict:
     removed = sorted(set(a) - set(b))
     changed = sorted(u for u in set(a) & set(b) if a[u] != b[u])
     failed = sorted(u for u, v in new.items() if "error" in v)
-    return {"files": len(b), "added": added, "changed": changed, "removed": removed, "failed": failed,
-            "changed_any": bool(old) and bool(added or changed or removed)}
+    return {
+        "files": len(b),
+        "added": added,
+        "changed": changed,
+        "removed": removed,
+        "failed": failed,
+        "changed_any": bool(old) and bool(added or changed or removed),
+    }
 
 
 # ---------------------------------------------------------------- reading
@@ -214,7 +259,9 @@ def search(vendor: str, model: str, query: str, *, limit: int = 5, env=None) -> 
     folder = manual_dir(vendor, model, env=env)
     idx = folder / "index.json"
     if not idx.exists():
-        raise PrinterkitError(f"no manual stored for {vendor} {model}: run `printerkit manuals fetch {vendor} '{model}'`")
+        raise PrinterkitError(
+            f"no manual stored for {vendor} {model}: run `printerkit manuals fetch {vendor} '{model}'`"
+        )
     words = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 2]
     scored = []
     for row in json.loads(idx.read_text()):
@@ -235,7 +282,9 @@ def show(page_path) -> dict:
     imgs = []
     for src in re.findall(r'<img[^>]*src="([^"]+)"', main.group(1) if main else raw):
         local = (p.parent / urllib.parse.unquote(src)).resolve()
-        if local.exists() and not re.search(r"(icon|arrow|btn|logo|spacer|note|important|page_top)", local.name, re.IGNORECASE):
+        if local.exists() and not re.search(
+            r"(icon|arrow|btn|logo|spacer|note|important|page_top)", local.name, re.IGNORECASE
+        ):
             imgs.append(str(local))
     return {"title": title, "text": text, "images": imgs, "path": str(p)}
 
@@ -245,10 +294,16 @@ def stored() -> list[dict]:
     out = []
     for man in sorted(manuals_dir().glob("*/*/manifest.json")):
         m = json.loads(man.read_text())
-        out.append({"vendor": m.get("vendor"), "model": m.get("model"), "fetched": m.get("fetched"),
-                    "files": sum(1 for v in m.get("files", {}).values() if "sha256" in v),
-                    "last_change": (m.get("last_change") or {}).get("files") and {
-                        k: len(m["last_change"][k]) for k in ("added", "changed", "removed")}})
+        out.append(
+            {
+                "vendor": m.get("vendor"),
+                "model": m.get("model"),
+                "fetched": m.get("fetched"),
+                "files": sum(1 for v in m.get("files", {}).values() if "sha256" in v),
+                "last_change": (m.get("last_change") or {}).get("files")
+                and {k: len(m["last_change"][k]) for k in ("added", "changed", "removed")},
+            }
+        )
     return out
 
 
@@ -258,7 +313,12 @@ def refresh_all(*, delay: float = DEFAULT_DELAY) -> list[dict]:
     for m in stored():
         try:
             r = fetch(m["vendor"], m["model"], delay=delay)
-            reports.append({"model": f"{m['vendor']} {m['model']}", **{k: (len(v) if isinstance(v, list) else v) for k, v in r.items()}})
+            reports.append(
+                {
+                    "model": f"{m['vendor']} {m['model']}",
+                    **{k: (len(v) if isinstance(v, list) else v) for k, v in r.items()},
+                }
+            )
         except PrinterkitError as e:
             reports.append({"model": f"{m['vendor']} {m['model']}", "error": str(e)})
     return reports

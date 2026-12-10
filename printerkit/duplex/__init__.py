@@ -69,7 +69,9 @@ def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
     return fronts, backs
 
 
-def pass_files(pdf, out_dir, *, paper_path: PaperPath, binding: str = "long", first_pass_reversed: bool = False) -> dict:
+def pass_files(
+    pdf, out_dir, *, paper_path: PaperPath, binding: str = "long", first_pass_reversed: bool = False
+) -> dict:
     """Write ``<stem>-pass1.pdf`` and ``<stem>-pass2.pdf`` for a manual duplex job, plus the plan."""
     try:
         from pypdf import PdfReader, PdfWriter
