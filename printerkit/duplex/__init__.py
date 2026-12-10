@@ -99,7 +99,11 @@ def pass_files(
         with open(path, "wb") as f:
             w.write(f)
         files[label] = {"path": str(path), "pages": pages}
-    return {"plan": asdict(p), "files": files, "images": [str(image_for(s, after=(p.steps[i - 1] if i else ""))) for i, s in enumerate(p.steps)]}
+    return {
+        "plan": asdict(p),
+        "files": files,
+        "images": [str(image_for(s, after=(p.steps[i - 1] if i else ""))) for i, s in enumerate(p.steps)],
+    }
 
 
 def _profiles_dir(env=None) -> Path:

@@ -645,7 +645,9 @@ def s_hold_readable():
 
 
 def s_move(m):
-    art = pose(180, 60, m, 100, 140, label="1" if m in ("book_flip", "calendar_flip") else "5")  # a flip reverses the pile: page 1 ends on top
+    art = pose(
+        180, 60, m, 100, 140, label="1" if m in ("book_flip", "calendar_flip") else "5"
+    )  # a flip reverses the pile: page 1 ends on top
     title = {
         "keep": "Don’t flip it",
         "book_flip": "Flip it like a book page",
@@ -779,7 +781,9 @@ def recipe(title, subtitle, steps):
     for i, sid in enumerate(steps):
         x = 30 + i * 380
         prev = steps[i - 1] if i else ""
-        inner = s_load_upright(prev[5:]) if sid == "load_upright_tray" and prev.startswith("move_") else STEP_FUNCS[sid]()
+        inner = (
+            s_load_upright(prev[5:]) if sid == "load_upright_tray" and prev.startswith("move_") else STEP_FUNCS[sid]()
+        )
         parts.append(inner.replace('<svg xmlns="http://www.w3.org/2000/svg" ', f'<svg x="{x}" y="120" ', 1))
         parts.append(
             f'<circle cx="{x + 330}" cy="150" r="18" fill="{INK}"/>' + t(x + 330, 157, i + 1, 18, 700, "middle", "#fff")
