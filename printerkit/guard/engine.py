@@ -488,7 +488,7 @@ def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=
     reply, frustrated = classify_reply(prompt, max_words=rules["confirm"]["max_reply_words"])
     pid = pend.get("id")
     if pend.get("pick") and reply in ("yes", "yes_always"):
-        return f"printerkit: pending {pid} asks WHICH file; a yes picks nothing. Nothing was approved. Ask once more: \"{pend.get('sentence', '')}\""
+        return f'printerkit: pending {pid} asks WHICH file; a yes picks nothing. Nothing was approved. Ask once more: "{pend.get("sentence", "")}"'
     if reply in ("yes", "yes_always"):
         if pend.get("named_reply") and not re.search(pend["named_reply"], prompt, re.IGNORECASE):
             return (
