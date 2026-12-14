@@ -37,12 +37,14 @@ __all__ = [
     "DuplexPlan",
     "PaperPath",
     "compose",
+    "driver_output_order",
     "image_for",
     "load_paper_path",
     "pass_files",
     "pass_pages",
     "plan",
     "save_paper_path",
+    "top_page_when_held",
 ]
 
 
@@ -77,21 +79,81 @@ def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
     return fronts, backs
 
 
+def driver_output_order(queue: str, *, ppd_dir: str = "/etc/cups/ppd") -> str:
+    """``"reverse"`` when the queue prints every job last page first, else ``"normal"``.
+
+    A face-up inkjet's driver often defaults to reverse order (the Canon G3020's PPD says
+    ``*DefaultOutputOrder: Reverse``), so a one-sided job comes out collated, page 1 on top. That
+    reverses both passes of a manual duplex too; :func:`pass_files` takes it into account. The
+    user's own ``lpoptions outputorder`` wins over the PPD default.
+    """
+    import re
+    import subprocess
+
+    try:
+        opts = subprocess.run(
+            ["lpoptions", "-p", queue], capture_output=True, text=True, timeout=10, check=False
+        ).stdout
+        m = re.search(r"\boutputorder=(\w+)", opts)
+        if m:
+            return "reverse" if m.group(1).lower() == "reverse" else "normal"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    ppd = Path(ppd_dir) / f"{queue}.ppd"
+    try:
+        m = re.search(r"^\*DefaultOutputOrder:\s*(\w+)", ppd.read_text(errors="replace"), re.MULTILINE)
+    except OSError:
+        return "normal"
+    return "reverse" if m and m.group(1).lower() == "reverse" else "normal"
+
+
+def top_page_when_held(fronts_physical: list[int], paper_path: PaperPath) -> int | None:
+    """The page the user sees on top after pass 1, holding the stack to read it."""
+    if not fronts_physical:
+        return None
+    return fronts_physical[-1] if paper_path.output_face_up else fronts_physical[0]
+
+
 def pass_files(
-    pdf, out_dir, *, paper_path: PaperPath, binding: str = "long", first_pass_reversed: bool = False
+    pdf,
+    out_dir,
+    *,
+    paper_path: PaperPath,
+    binding: str = "long",
+    first_pass_reversed: bool = False,
+    driver_order: str = "normal",
 ) -> dict:
-    """Write ``<stem>-pass1.pdf`` and ``<stem>-pass2.pdf`` for a manual duplex job, plus the plan."""
+    """Write ``<stem>-pass1.pdf`` and ``<stem>-pass2.pdf`` for a manual duplex job, plus the plan.
+
+    ``driver_order="reverse"`` (see :func:`driver_output_order`) means the queue prints each file last page first:
+    the plan is made for the order the sheets physically come out, and each file is written so the driver's
+    reversal yields that order. The printer's own default stays as it is.
+
+    >>> import tempfile, pypdf
+    >>> d = tempfile.mkdtemp(); w = pypdf.PdfWriter()
+    >>> for _ in range(10): _ = w.add_blank_page(100, 100)
+    >>> _ = w.write(d + "/doc.pdf")
+    >>> r = pass_files(d + "/doc.pdf", d, paper_path=ARCHETYPES['rear_feed_inkjet'], driver_order="reverse")
+    >>> r["files"]["pass1"]["pages"], r["files"]["pass2"]["pages"], r["top_page_when_held"]
+    ([1, 3, 5, 7, 9], [2, 4, 6, 8, 10], 1)
+    >>> r = pass_files(d + "/doc.pdf", d, paper_path=ARCHETYPES['rear_feed_inkjet'])
+    >>> r["files"]["pass2"]["pages"], r["top_page_when_held"]
+    ([2, 4, 6, 8, 10], 9)
+    """
     try:
         from pypdf import PdfReader, PdfWriter
     except ImportError as e:  # pragma: no cover - pypdf is a core dependency
         raise PrinterkitError("pypdf is needed to split the passes: pip install pypdf") from e
     reader = PdfReader(str(pdf))
     n = len(reader.pages)
-    p = plan(paper_path, Document(n, binding=binding), first_pass_reversed=first_pass_reversed)
+    driver_reverses = driver_order == "reverse"
+    p = plan(paper_path, Document(n, binding=binding), first_pass_reversed=first_pass_reversed != driver_reverses)
+    physical = pass_pages(n, p)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     files = {}
-    for label, pages in zip(("pass1", "pass2"), pass_pages(n, p)):
+    for label, pages in zip(("pass1", "pass2"), physical):
+        pages = pages[::-1] if driver_reverses else pages  # the driver turns it back into the physical order
         w = PdfWriter()
         for i in pages:
             w.add_page(reader.pages[i - 1])
@@ -101,6 +163,8 @@ def pass_files(
         files[label] = {"path": str(path), "pages": pages}
     return {
         "plan": asdict(p),
+        "driver_order": driver_order,
+        "top_page_when_held": top_page_when_held(physical[0], paper_path),
         "files": files,
         "images": [str(image_for(s, after=(p.steps[i - 1] if i else ""))) for i, s in enumerate(p.steps)],
     }
