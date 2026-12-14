@@ -78,7 +78,14 @@ CASES = [
     ("Make a printable version of the cards", "", "none", "OFFER", J(), Ctx()),
     ("I'll print it later", "", "ambiguous", "ASK", J(), Ctx()),
     ("How do I print double-sided on this printer?", "", "info", "ASK", J(), Ctx()),
-    ("Print the report", "an order that describes what to print: the agent names the file", "paper_described", "ALLOW", J(), Ctx()),
+    (
+        "Print the report",
+        "an order that describes what to print: the agent names the file",
+        "paper_described",
+        "ALLOW",
+        J(),
+        Ctx(),
+    ),
     ("Scan this and make 8 copies on one sheet", "no print word", "none", "OFFER", J(), Ctx()),
     ("Make me a PDF of the cards", "no print word", "none", "OFFER", J(), Ctx()),
     # --- prohibitions, conflicts, quoted text ---
@@ -111,7 +118,14 @@ CASES += [
     ("When you're done, print it", "agent has not offered anything yet", "paper_anaphoric", "ASK", J(), Ctx()),
     ("print README.md", ".md not in the list", "ambiguous", "ASK", J("README.md", 2), Ctx()),
     ("print config.json", "", "screen", "ASK", J("config.json", 1), Ctx()),
-    ("I want to print report.pdf double-sided", "a polite first-person request is an order", "paper_explicit", "ALLOW", J(), Ctx()),
+    (
+        "I want to print report.pdf double-sided",
+        "a polite first-person request is an order",
+        "paper_explicit",
+        "ALLOW",
+        J(),
+        Ctx(),
+    ),
     ("The function should print the invoice", "", "screen", "ASK", J(), Ctx()),
     ("Is the printer on?", "", "none", "OFFER", J(), Ctx()),
     ("The print job is stuck", "", "none", "OFFER", J(), Ctx()),
@@ -136,9 +150,23 @@ CASES += [
     ("Réimprime la page 2", "", "paper_described", "ALLOW", J(), Ctx()),
     # --- explicit requests that used to be held (owner, 2026-12-14: "I explicitly asked to print several times and
     # always got these approval requests"): polite first person, a described object, "please collate and print"
-    ("Those first 4 pages. I'd like to print them, duplex. Print the first batch.", "", "paper_explicit", "ALLOW", J(), Ctx()),
+    (
+        "Those first 4 pages. I'd like to print them, duplex. Print the first batch.",
+        "",
+        "paper_explicit",
+        "ALLOW",
+        J(),
+        Ctx(),
+    ),
     ("I'd like to print the worksheets double sided", "", "paper_explicit", "ALLOW", J(), Ctx()),
-    ("Please collate them (with a blank page when needed) and print the first side", "", "paper_described", "ALLOW", J(), Ctx()),
+    (
+        "Please collate them (with a blank page when needed) and print the first side",
+        "",
+        "paper_described",
+        "ALLOW",
+        J(),
+        Ctx(),
+    ),
     ("Print the first batch", "", "paper_described", "ALLOW", J(), Ctx()),
     ("Je voudrais imprimer les pages 1 à 4", "", "paper_described", "ALLOW", J(), Ctx()),
     ("I'd like to print it myself at home", "the speaker prints it", "ambiguous", "ASK", J(), Ctx()),
@@ -182,7 +210,11 @@ REPLIES = [
     ("reloaded, go", "yes", False),
     ("It only printed one sheet of the second side, can you continue printing, please?", "yes", False),
     ("J'ai remis les feuilles", "yes", False),
-    ("wait, not loaded yet", "unclear", False),  # replies to a pending question: (utterance, expected reply class, frustrated)
+    (
+        "wait, not loaded yet",
+        "unclear",
+        False,
+    ),  # replies to a pending question: (utterance, expected reply class, frustrated)
     ("yes", "yes", False),
     ("oui", "yes", False),
     ("ok go ahead", "yes", False),
