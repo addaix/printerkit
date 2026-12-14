@@ -265,7 +265,8 @@ def test_print_these_prints_when_one_file_was_named_and_it_is_short(env):
 
 
 def test_print_these_asks_which_when_two_files_were_named(env):
-    a, b = pdf(env["tmp"] / "a.pdf", 1), pdf(env["tmp"] / "b.pdf", 1)
+    a = pdf(env["tmp"] / "a.pdf", 1)
+    pdf(env["tmp"] / "b.pdf", 1)
     state.record("named", session="s1", files=["a.pdf"])
     state.record("named", session="s1", files=["b.pdf"])
     prompt("print these")
@@ -275,7 +276,8 @@ def test_print_these_asks_which_when_two_files_were_named(env):
 
 
 def test_a_yes_does_not_answer_a_which_file_question(env):
-    a, b = pdf(env["tmp"] / "a.pdf", 1), pdf(env["tmp"] / "b.pdf", 1)
+    a = pdf(env["tmp"] / "a.pdf", 1)
+    pdf(env["tmp"] / "b.pdf", 1)
     state.record("named", session="s1", files=["a.pdf", "b.pdf"])
     prompt("print these")
     bash(f"printerkit print {a}")
