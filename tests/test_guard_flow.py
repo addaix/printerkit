@@ -251,3 +251,65 @@ def test_records_print_as_json(capsys):
     assert json.loads(capsys.readouterr().out) == [{"changed_any": False}]
     _out(["a", "b"], False)
     assert capsys.readouterr().out == "a\nb\n"
+
+
+# ---------------------------------------------------------------- "print it / these" with no offer on record
+
+
+def test_print_these_prints_when_one_file_was_named_and_it_is_short(env):
+    f = pdf(env["tmp"] / "notes.pdf", 2)
+    prompt(f"Help me with {f}")  # names it, asks nothing
+    prompt(f"look at {f}, then print {f}")  # a print order that names the file: recorded as named
+    prompt("let's print these")
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+
+
+def test_print_these_asks_which_when_two_files_were_named(env):
+    a, b = pdf(env["tmp"] / "a.pdf", 1), pdf(env["tmp"] / "b.pdf", 1)
+    state.record("named", session="s1", files=["a.pdf"])
+    state.record("named", session="s1", files=["b.pdf"])
+    prompt("print these")
+    out = bash(f"printerkit print {a}")
+    assert decision(out) == "deny" and "Which one do you mean" in json.dumps(out)
+    assert "a.pdf, b.pdf" in json.dumps(out)
+
+
+def test_a_yes_does_not_answer_a_which_file_question(env):
+    a, b = pdf(env["tmp"] / "a.pdf", 1), pdf(env["tmp"] / "b.pdf", 1)
+    state.record("named", session="s1", files=["a.pdf", "b.pdf"])
+    prompt("print these")
+    bash(f"printerkit print {a}")
+    note = json.dumps(prompt("yes"))
+    assert "asks WHICH file" in note
+    assert decision(bash(f"printerkit print {a}")) == "deny"
+
+
+def test_print_these_with_nothing_known_still_asks_to_confirm_the_file(env):
+    a = pdf(env["tmp"] / "a.pdf", 1)
+    prompt("print these")
+    assert "Just to be sure which one" in json.dumps(bash(f"printerkit print {a}"))
+
+
+def test_print_these_asks_when_the_file_is_long(env):
+    a = pdf(env["tmp"] / "long.pdf", 15)
+    state.record("named", session="s1", files=["long.pdf"])
+    prompt("print these")
+    assert decision(bash(f"printerkit print {a}")) == "deny"
+
+
+def test_print_these_asks_when_another_two_sided_run_is_unfinished(env):
+    pdf(env["tmp"] / "old-pass1.pdf", 2)
+    new = pdf(env["tmp"] / "new.pdf", 2)
+    state.record("sent", session="s1", file="old-pass1.pdf", fp="x", pages_total=2)  # its backs not printed
+    state.record("named", session="s1", files=["new.pdf"])
+    prompt("print these")
+    out = bash(f"printerkit print {new}")
+    assert decision(out) == "deny" and "two-sided run of old.pdf is unfinished" in json.dumps(out)
+
+
+def test_the_inference_can_be_switched_off(env):
+    a = pdf(env["tmp"] / "a.pdf", 1)
+    rules.apply_change("inference.enabled", False, old=True, because="test")
+    state.record("named", session="s1", files=["a.pdf"])
+    prompt("print these")
+    assert "Just to be sure which one" in json.dumps(bash(f"printerkit print {a}"))

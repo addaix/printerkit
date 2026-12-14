@@ -15,6 +15,8 @@ description: Explain a refused print, change the user's print rules when they as
 | `trigger.mode` | `printable_target` | "print report.pdf" is enough; `explicit_device` needs "printer" or "paper" in the message |
 | `trigger.printable_extensions` | pdf, docx, png, jpg… | file types a "print FILE" may send without a question |
 | `trigger.paper_nouns` | letter, invoice, photo… | words that mean paper on their own |
+| `inference.enabled` | on | "print it / these" with no offer on record: prints when exactly one file was named, offered or just made and it is short; asks which when several; asks to confirm when none; asks when another two-sided run is unfinished |
+| `inference.max_pages` | 10 | a longer file is confirmed, never inferred |
 | `limits.max_pages` | 20 | printed pages (× copies) per request before asking |
 | `limits.pages_per_day` | 100 | across sessions |
 | `maintenance.by_name_is_yes_up_to_tier` | 0 | every ink-using maintenance action asks |

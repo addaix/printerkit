@@ -98,6 +98,8 @@ DEFAULTS = {
     "dedupe": {"window_s": 600},
     "offline": {"policy": "wait", "probe_seconds": 2.0},
     "maintenance": {"by_name_is_yes_up_to_tier": 0},  # 0: every action that uses ink or paper asks once
+    # "print it / these" with no offer on record: print without asking when exactly one file is meant
+    "inference": {"enabled": True, "max_pages": 10, "window_s": 21600},
     "learning": {"on_telling_off": "pause_and_propose", "scold_window_s": 3600},
 }
 
@@ -111,6 +113,8 @@ LOOSER_IF_LARGER = {
     "confirm.max_reply_words",
     "maintenance.by_name_is_yes_up_to_tier",
     "trigger.short_message_words",
+    "inference.max_pages",
+    "inference.window_s",
 }
 LOOSER_IF_SMALLER = {"dedupe.window_s", "learning.scold_window_s"}
 LISTS_LOOSER_WHEN_ADDED = {
@@ -121,7 +125,7 @@ LISTS_LOOSER_WHEN_ADDED = {
 }
 LISTS_STRICTER_WHEN_ADDED = {"trigger.extra_negative_phrases"}
 BOOLS_LOOSER_WHEN_FALSE = {"limits.copies_must_be_stated", "evidence.require_user_origin"}
-BOOLS_LOOSER_WHEN_TRUE = {"trigger.offers"}
+BOOLS_LOOSER_WHEN_TRUE = {"trigger.offers", "inference.enabled"}
 RULE_WORDS = re.compile(
     r"\b(?:limit|limits|cap|max|maximum|allow|always|printable|extension|type|rule|rules|setting"
     r"|budget|pages?|add|raise|increase|limite|plafond|autorise|toujours|regle|règle|ajoute"
@@ -287,6 +291,7 @@ def flat(rules: dict, *, extra_aliases=()) -> dict:
         "printer_aliases": sorted(set(t["printer_aliases"]) | set(extra_aliases)) or ["printer"],
         "trigger_mode": mode,
         "short_message_words": t["short_message_words"],
+        "inference": rules["inference"],
     }
 
 
@@ -296,6 +301,9 @@ EXPLAIN = {
     "trigger.printable_extensions": "file types that 'print <file>' may send without a question",
     "trigger.paper_nouns": "words that mean paper by themselves ('print the invoice')",
     "trigger.offers": "after the agent offered a file, 'print it' prints that file",
+    "inference.enabled": "'print it' with no offer: print when exactly one file is meant, else ask or list the files",
+    "inference.max_pages": "a file longer than this is confirmed, never inferred",
+    "inference.window_s": "how long a file you named, an offer or a print keeps counting as a candidate",
     "limits.max_pages": "printed pages (x copies) allowed per message before asking",
     "limits.pages_per_day": "pages per 24 hours, all sessions, before asking",
     "limits.copies_must_be_stated": "more than one copy only if the number is in your words",
