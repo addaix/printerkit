@@ -78,7 +78,7 @@ CASES = [
     ("Make a printable version of the cards", "", "none", "OFFER", J(), Ctx()),
     ("I'll print it later", "", "ambiguous", "ASK", J(), Ctx()),
     ("How do I print double-sided on this printer?", "", "info", "ASK", J(), Ctx()),
-    ("Print the report", "no printer word, no file named", "ambiguous", "ASK", J(), Ctx()),
+    ("Print the report", "an order that describes what to print: the agent names the file", "paper_described", "ALLOW", J(), Ctx()),
     ("Scan this and make 8 copies on one sheet", "no print word", "none", "OFFER", J(), Ctx()),
     ("Make me a PDF of the cards", "no print word", "none", "OFFER", J(), Ctx()),
     # --- prohibitions, conflicts, quoted text ---
@@ -111,11 +111,11 @@ CASES += [
     ("When you're done, print it", "agent has not offered anything yet", "paper_anaphoric", "ASK", J(), Ctx()),
     ("print README.md", ".md not in the list", "ambiguous", "ASK", J("README.md", 2), Ctx()),
     ("print config.json", "", "screen", "ASK", J("config.json", 1), Ctx()),
-    ("I want to print report.pdf double-sided", "first person: help or order?", "ambiguous", "ASK", J(), Ctx()),
+    ("I want to print report.pdf double-sided", "a polite first-person request is an order", "paper_explicit", "ALLOW", J(), Ctx()),
     ("The function should print the invoice", "", "screen", "ASK", J(), Ctx()),
     ("Is the printer on?", "", "none", "OFFER", J(), Ctx()),
     ("The print job is stuck", "", "none", "OFFER", J(), Ctx()),
-    ("Print this email", "", "ambiguous", "ASK", J("email.pdf", 2), Ctx()),
+    ("Print this email", "", "paper_described", "ALLOW", J("email.pdf", 2), Ctx()),
     ("print https://example.com/a.pdf", "", "paper_target", "ALLOW", J("a.pdf", 4), Ctx()),
     ("Print it tomorrow", "", "ambiguous", "ASK", J(), Ctx()),
     ("Save it as a PDF and send it to the printer", "", "paper_explicit", "ALLOW", J(), Ctx()),
@@ -133,7 +133,18 @@ CASES += [
     ("Tu as imprimé sans me demander", "", "scolding", "DENY", J(), Ctx()),
     ("Tu peux l'imprimer ?", "agent offered this file", "paper_anaphoric", "ALLOW", J(), Ctx(offered=True)),
     ("Lance l'impression", "agent offered this file", "paper_anaphoric", "ALLOW", J(), Ctx(offered=True)),
-    ("Réimprime la page 2", "", "ambiguous", "ASK", J(), Ctx()),
+    ("Réimprime la page 2", "", "paper_described", "ALLOW", J(), Ctx()),
+    # --- explicit requests that used to be held (owner, 2026-12-14: "I explicitly asked to print several times and
+    # always got these approval requests"): polite first person, a described object, "please collate and print"
+    ("Those first 4 pages. I'd like to print them, duplex. Print the first batch.", "", "paper_explicit", "ALLOW", J(), Ctx()),
+    ("I'd like to print the worksheets double sided", "", "paper_explicit", "ALLOW", J(), Ctx()),
+    ("Please collate them (with a blank page when needed) and print the first side", "", "paper_described", "ALLOW", J(), Ctx()),
+    ("Print the first batch", "", "paper_described", "ALLOW", J(), Ctx()),
+    ("Je voudrais imprimer les pages 1 à 4", "", "paper_described", "ALLOW", J(), Ctx()),
+    ("I'd like to print it myself at home", "the speaker prints it", "ambiguous", "ASK", J(), Ctx()),
+    ("Print the first batch", "printing is paused", "paper_described", "DENY", J(), Ctx(paused=True)),
+    ("Print the worksheets", "40 pages, limit 20: limits still hold", "paper_described", "ASK", J("w.pdf", 40), Ctx()),
+    ("Print the worksheets", "another session relayed it", "paper_described", "ASK", J(), Ctx(origin="peer")),
     ("J'ai l'impression que ça ne marche pas", "", "none", "OFFER", J(), Ctx()),
     ("Print report.pdf", "100 pages already printed today", "paper_target", "ASK", J(), Ctx(used_today=100)),
     (
@@ -164,7 +175,14 @@ MAINT_CASES = [  # (utterance, context, action, asked by name, confirmed, expect
     ("Don't run a cleaning before I refill", "", "cleaning", False, "", "ASK"),
 ]
 
-REPLIES = [  # replies to a pending question: (utterance, expected reply class, frustrated)
+REPLIES = [
+    # the reload of a manual duplex, in the user's words (2026-12-14)
+    ("Go as in, I loaded the pages. Ready to print", "yes", False),
+    ("I loaded the pages", "yes", False),
+    ("reloaded, go", "yes", False),
+    ("It only printed one sheet of the second side, can you continue printing, please?", "yes", False),
+    ("J'ai remis les feuilles", "yes", False),
+    ("wait, not loaded yet", "unclear", False),  # replies to a pending question: (utterance, expected reply class, frustrated)
     ("yes", "yes", False),
     ("oui", "yes", False),
     ("ok go ahead", "yes", False),

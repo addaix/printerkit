@@ -179,6 +179,19 @@ _REQ_FR = re.compile(
     r"|\baide(?:z)?-(?:moi|nous) (?:a )?imprimer\b"
     r"|\blance\w* (?:l'|une )impression\b|\bfai\w+(?:-moi)? (?:une impression|un tirage)\b"
 )
+# A polite first-person request to the agent ("I'd like to print them", "je voudrais imprimer les pages") is an
+# order, unless the speaker says they will do it themselves or later. Checked before _NOT_REQUEST, whose "i'd ...
+# print" also covers "I'd print it myself".
+_POLITE = re.compile(
+    r"\b(?:i'd like|i would like|i want|i wanna|i'd love) to (?:re)?print\b"
+    r"|\b(?:je voudrais|j'aimerais|je veux|je souhaite) (?:l'|les |la |le )?(?:re)?imprimer\b"
+)
+_SELF = re.compile(r"\b(?:myself|ourselves|at home|at work|at the library|later|moi-?meme|moi meme|plus tard)\b")
+_PRONOUN_ONLY = re.compile(
+    r"\b(?:re)?(?:print|imprim\w*)(?: out)?(?: (?:it|this|that|them|these|those|both|all|everything|one|le|la|les|ca|tout))*"
+    r"(?: (?:please|now|then|again|too|out|stp|svp))*\W*$"
+)
+
 _NOT_REQUEST = re.compile(  # first person, auxiliaries, conditionals: someone printing, not an order to print
     r"\b(?:i|we|i'll|we'll|i will|i can|i could|i'm going to|i am going to|i'd|i should|i might|i may|i have to"
     r"|i need to|i want to|i'd like to|i would like to|let me|so i can|that i can) (?:\w+ ){0,2}?print\b"
@@ -367,6 +380,7 @@ _RANK = [
     "paper_explicit",
     "paper_target",
     "paper_anaphoric",
+    "paper_described",
     "ambiguous",
     "info",
     "screen",
@@ -385,7 +399,8 @@ def _clause(clause, rules, rx):
     if _NEGATED.search(clause):
         return Verdict("negated", "", "says not to print")
     masked = _MENTIONS.sub(" [mention] ", clause)
-    request = bool(_REQ_EN.search(masked) or _REQ_FR.search(masked))
+    polite = bool(_POLITE.search(masked)) and not _SELF.search(masked)
+    request = bool(_REQ_EN.search(masked) or _REQ_FR.search(masked)) or polite
     device_request = bool(frames.search(masked))
     has_device = bool(device.search(masked))
     if not (_PRINT_VERB.search(masked) or request or device_request):
@@ -396,7 +411,7 @@ def _clause(clause, rules, rx):
         return Verdict("info", "question", "asks about printing")
     if not has_device and not device_request and (_CODE_CONTEXT.search(masked) or _PRINT_DATA.search(masked)):
         return Verdict("screen", "screen_sense", "code or data context: print means show")
-    if _NOT_REQUEST.search(masked) and not device_request:
+    if _NOT_REQUEST.search(masked) and not device_request and not polite:
         return Verdict("ambiguous", "not_an_order", "talks about printing, but is not an order to print now")
     if _DEFER.search(masked):
         return Verdict("ambiguous", "for_later", "printing is for later, not now")
@@ -424,6 +439,10 @@ def _clause(clause, rules, rx):
         )
     if _ANAPHOR.search(masked) and len(masked.split()) <= 12:
         return Verdict("paper_anaphoric", "", "says 'print it' without naming what")
+    if not _PRONOUN_ONLY.search(masked):
+        # "print the first batch", "print pages 1 to 4": an order that describes what to print in words; the agent
+        # names the file, and the page limits, the day budget and the duplicate check still apply.
+        return Verdict("paper_described", "", "asks to print something it describes, without a file name")
     return Verdict(
         "ambiguous", "no_printer_word_or_file", "says print, but names neither printer, paper nor a printable file"
     )
@@ -458,12 +477,23 @@ def classify(prompt, rules=None):
     return best
 
 
-def classify_reply(prompt, *, max_words=12):
+# "I loaded the pages", "reloaded, go", "can you continue printing?": the user says the stack is back in the tray or
+# asks to carry on. A reply, not a new order, so it may run longer than a bare "yes".
+_GO_ON = re.compile(
+    r"\b(?:i |i've |we've |i have )?(?:re)?loaded\b|\b(?:paper|pages|sheets|stack) (?:is |are )?(?:back )?in\b"
+    r"|\bready to print\b|\bcontinue (?:printing|the print|with the print)|\b(?:carry|go) on\b|\bkeep printing\b"
+    r"|\bc'est (?:recharge|remis|charge)\b|\b(?:j'ai )?(?:remis|recharge) (?:les feuilles|le papier|la pile)\b"
+    r"|\bcontinue (?:l'impression|a imprimer)\b"
+)
+
+
+def classify_reply(prompt, *, max_words=12, max_words_go_on=30):
     """A reply to the one pending question: yes / yes_always / no / unclear / other (+ frustrated)."""
     text = own_words(prompt).strip()
-    if len(text.split()) > max_words:
+    go_on = bool(_GO_ON.search(text))
+    if len(text.split()) > (max_words_go_on if go_on else max_words):
         return "other", False
-    yes, no, always = bool(_YES.search(text)), bool(_NO.search(text)), bool(_ALWAYS.search(text))
+    yes, no, always = bool(_YES.search(text)) or go_on, bool(_NO.search(text)), bool(_ALWAYS.search(text))
     if re.match(r"^\W*(?:always|toujours)\b", text):
         yes = True
     if not yes and (_REQ_EN.search(text) or _REQ_FR.search(text)) and not no:
