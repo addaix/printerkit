@@ -293,9 +293,12 @@ def cmd_duplex(a):
 
     p = _profile(a.printer)
     path = planner.ARCHETYPES[a.paper_path or p.get("paper_path") or "rear_feed_inkjet"]
+    order = a.driver_order if a.driver_order != "auto" else duplex.driver_output_order(p.get("queue", ""))
     if a.action == "plan":
-        pl = planner.plan(path, planner.Document(a.pages, binding=a.binding))
+        pl = planner.plan(path, planner.Document(a.pages, binding=a.binding), first_pass_reversed=order == "reverse")
         return {
+            "driver_order": order,
+            "top_page_when_held": duplex.top_page_when_held(duplex.pass_pages(a.pages, pl)[0], path),
             "steps": list(pl.steps),
             "move": pl.move,
             "first_pass": pl.first_pass_order,
@@ -308,7 +311,9 @@ def cmd_duplex(a):
             ],
         }
     if a.action == "split":
-        return duplex.pass_files(a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding)
+        return duplex.pass_files(
+            a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding, driver_order=order
+        )
     raise PrinterkitError("duplex: plan or split")
 
 
@@ -550,6 +555,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pages", type=int, default=2)
     p.add_argument("--binding", default="long", choices=["long", "short"])
     p.add_argument("--paper-path")
+    p.add_argument(
+        "--driver-order",
+        default="auto",
+        choices=["auto", "normal", "reverse"],
+        help="whether the queue prints last page first (auto: read it from lpoptions and the PPD)",
+    )
     p.add_argument("--out")
     p.add_argument("--printer", "-p")
 
