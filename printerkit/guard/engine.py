@@ -643,17 +643,44 @@ PRINT_ROUTES = {"lp", "lpr", "enscript", "a2ps", "cupsenable", "cupsaccept"}
 GUARDED_SUBCOMMANDS = {"print", "maintain", "rules", "resume", "approve", "guard"}
 
 
+_REDIRECT = re.compile(r"^\d*(?:>>?|<)(?:&\d+|&-)?$|^\d*(?:>>?|<)\S+$|^&>>?\S*$")
+
+
+def _shell_args(args: list) -> list:
+    """The arguments the program itself receives: shell redirections dropped (``2>&1``, ``> out``, ``2>/dev/null``)
+    and ``$VAR`` / ``~`` expanded the way the shell will. Without this, ``printerkit print f.pdf 2>&1`` failed
+    to parse in the hook, so no grant was minted and the CLI then refused an allowed print.
+
+    >>> _shell_args(["print", "$HOME/a.pdf", "-p", "canon", "2>&1"])[1] == os.path.expandvars("$HOME/a.pdf")
+    True
+    >>> _shell_args(["print", "a.pdf", "2>", "/dev/null", ">", "out.txt"])
+    ['print', 'a.pdf']
+    """
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if re.fullmatch(r"\d*(?:>>?|<)|&>>?", a):  # an operator whose target is the next word
+            skip = True
+            continue
+        if _REDIRECT.match(a):
+            continue
+        out.append(os.path.expanduser(os.path.expandvars(a)))
+    return out
+
+
 def _printerkit_argv(words: list) -> list | None:
     """The arguments after ``printerkit`` in one command's words, or None."""
     if not words:
         return None
     cmd = os.path.basename(words[0])
     if cmd == "printerkit":
-        return words[1:]
+        return _shell_args(words[1:])
     if re.match(r"^python[0-9.]*$", cmd) and "-m" in words:
         i = words.index("-m")
         if words[i + 1 : i + 2] == ["printerkit"]:
-            return words[i + 2 :]
+            return _shell_args(words[i + 2 :])
     return None
 
 
