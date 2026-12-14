@@ -33,7 +33,7 @@ from pathlib import Path
 from ..util import PrinterkitError
 from . import rules as rules_mod
 from . import state
-from .classify import Ctx, Job, classify, classify_maintenance, classify_reply, gate
+from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
 MAINT_TIERS = {
@@ -241,6 +241,10 @@ SENTENCES = {
         "page_count_unknown": "Not printed: I can't count the pages of {file}. Print it on {printer} anyway? Reply "
         "yes or no.",
         "print_it_without_offer": "Just to be sure which one: print {job} on {printer}? Reply yes or no.",
+        "which_file": "Which one do you mean: {files}? Name it (for example 'print {first}') and I'll send it to "
+        "{printer}.",
+        "unfinished_run": "A two-sided run of {other} is unfinished (its backs are not printed yet). Print {job} on "
+        "{printer} anyway? Reply yes or no.",
         "request_not_from_user": "Not printed: the request to print didn't come from you. Print {job} on {printer}? "
         "Reply yes or no.",
         "no_printer_word": "Did you mean on paper? I can send {job} to {printer}. Reply yes or no.",
@@ -266,6 +270,9 @@ SENTENCES = {
         "extension_not_printable": "Pas imprimé : .{ext} n'est pas dans ta liste de types imprimables. J'imprime {job}"
         " sur {printer} ? Réponds oui, non, ou « toujours » pour ajouter .{ext}.",
         "print_it_without_offer": "Pour être sûr du fichier : j'imprime {job} sur {printer} ? Oui ou non.",
+        "which_file": "Lequel veux-tu : {files} ? Dis-le (par exemple « imprime {first} ») et je l'envoie à {printer}.",
+        "unfinished_run": "Un recto verso de {other} n'est pas fini (les versos ne sont pas imprimés). J'imprime {job} "
+        "sur {printer} quand même ? Oui ou non.",
         "printer_not_ready": "Pas imprimé : {printer} ne répond pas (éteinte, en veille ou hors réseau). Allume-la et "
         "dis « vas-y », ou dis « annule ».",
         "not_asked": "Dis « imprime » et je l'envoie à {printer} ({pages} pages).",
@@ -336,8 +343,29 @@ def _flat(rules: dict, env=None) -> dict:
     return rules_mod.flat(rules, extra_aliases=printers.all_aliases(printers.load(env)))
 
 
+def _recent(session: str, rules: dict, env=None) -> tuple[list, str]:
+    """``(file names this session named, offered or printed lately, an unfinished two-sided run's file or "")``."""
+    window = rules["inference"]["window_s"]
+    cutoff = time.time() - window
+    rows = [r for r in state.ledger(100000, env=env) if r.get("time", 0) >= cutoff]
+    names, sent = [], []
+    for r in rows:
+        if r.get("event") in ("named", "offered") and r.get("session") == session:
+            names += list(r.get("files") or [r.get("file")])
+        elif r.get("event") == "sent" and r.get("file") and r.get("session") == session:
+            sent.append(r["file"])  # printed already: not a candidate again, but it shows an unfinished run
+    halves = {}
+    for f in sent:
+        m = re.match(r"^.*-pass([12])\.\w+$", f.rsplit("/", 1)[-1], re.IGNORECASE)
+        if m:
+            halves.setdefault(base_name(f), set()).add(m.group(1))
+    mid = next((b for b, h in reversed(list(halves.items())) if h == {"1"}), "")
+    return [base_name(n) for n in names if n], mid
+
+
 def _ctx(job: dict, session: str, turn: dict, rules: dict, env=None) -> Ctx:
     pend = state.pending(session, env)
+    candidates, mid_run = _recent(session, rules, env)
     window = rules["dedupe"]["window_s"]
     return Ctx(
         origin=turn.get("origin", "unknown"),
@@ -350,6 +378,8 @@ def _ctx(job: dict, session: str, turn: dict, rules: dict, env=None) -> Ctx:
         used_this_turn=state.pages_sent(turn_id=turn.get("turn"), env=env) if turn.get("turn") else 0,
         used_today=state.pages_sent(since_s=86400, env=env),
         day_budget=rules["limits"]["pages_per_day"],
+        candidates=candidates,
+        mid_run=mid_run,
     )
 
 
@@ -430,6 +460,9 @@ def hook_prompt(payload: dict, env=None) -> dict | None:
     if pend and pend.get("kind") != "offer":
         notes.append(_settle(pend, prompt, session, turn, rules, env))
     verdict = classify(prompt, _flat(rules, env))
+    files = [t.rsplit("/", 1)[-1] for t in verdict.targets if re.search(r"\.\w{2,5}$", t)]
+    if files and verdict.kind.startswith("paper"):
+        state.record("named", env=env, session=session, files=files)
     if verdict.kind in ("stop", "scolding"):
         notes.append(_telling_off(verdict.kind, session, rules, env))
     elif verdict.kind == "standing_rule" and rules["mode"] == "enforce":
@@ -454,6 +487,8 @@ def hook_prompt(payload: dict, env=None) -> dict | None:
 def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=None) -> str:
     reply, frustrated = classify_reply(prompt, max_words=rules["confirm"]["max_reply_words"])
     pid = pend.get("id")
+    if pend.get("pick") and reply in ("yes", "yes_always"):
+        return f"printerkit: pending {pid} asks WHICH file; a yes picks nothing. Nothing was approved. Ask once more: \"{pend.get('sentence', '')}\""
     if reply in ("yes", "yes_always"):
         if pend.get("named_reply") and not re.search(pend["named_reply"], prompt, re.IGNORECASE):
             return (
@@ -774,7 +809,12 @@ def _refusal(outcome, code, job, session, env=None):
             f"printerkit: NOT PRINTED. [deny - {code}] The user's latest message does not allow it. Do not "
             "print by any route, and do not ask about it."
         )
-    text = sentence(code, job, lang=lang)
+    extra = {}
+    if code in ("which_file", "unfinished_run"):
+        names, mid = _recent(session, job["_rules"], env)
+        names = list(dict.fromkeys(names))
+        extra = {"files": ", ".join(names), "first": names[0] if names else job.get("file", ""), "other": mid}
+    text = sentence(code, job, lang=lang, **extra)
     if outcome == "OFFER":
         pend = state.save_pending(
             session, {"kind": "offer", "fp": job["fp"], "label": _job_words(job), "sentence": text}, env
@@ -791,6 +831,7 @@ def _refusal(outcome, code, job, session, env=None):
         "sentence": text,
         "code": code,
         "always": always_change(code, job),
+        "pick": code == "which_file",  # answered by naming a file, never by yes
     }
     if job.get("kind") == "maintain" and job["tier"] >= 4:
         item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES.get(job["action"], (job["action"],))))

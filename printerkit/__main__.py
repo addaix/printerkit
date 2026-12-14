@@ -215,6 +215,7 @@ def cmd_offer(a):
 
     job = engine.job_spec(a)
     pend = state.save_pending(a.session or "terminal", {"kind": "offer", "fp": job["fp"], "label": job["file"]})
+    state.record("offered", session=a.session or "terminal", file=job["file"])
     return engine.sentence("not_asked", job) + f"  [{pend['id']}]"
 
 

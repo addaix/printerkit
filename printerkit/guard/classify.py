@@ -615,6 +615,8 @@ class Ctx:
     used_this_turn: int = 0  # pages already printed for this user message
     used_today: int = 0
     day_budget: int = 100
+    candidates: list = field(default_factory=list)  # file names this session named, offered or printed lately
+    mid_run: str = ""  # a manual two-sided run of ANOTHER file is unfinished: its name
 
 
 def _linked(verdict, job, rules):
@@ -633,6 +635,43 @@ def _linked(verdict, job, rules):
         if any(_fold(n) in t for n in rules["paper_nouns"]):
             return True
     return False
+
+
+def base_name(name):
+    """A file's name with a manual-duplex half folded into the file it came from.
+
+    >>> base_name("/x/Set9-chemins-pass2.pdf")
+    'set9-chemins.pdf'
+    >>> base_name("report.pdf")
+    'report.pdf'
+    """
+    stem = _fold(name.rsplit("/", 1)[-1])
+    m = re.match(r"^(.*)-pass[12](\.\w+)$", stem)
+    return m.group(1) + m.group(2) if m else stem
+
+
+def _infer(job, ctx, rules):
+    """'Print it / these' with no offer on record: the question to ask, or None when exactly one file is meant.
+
+    >>> r = {"inference": {"enabled": True, "max_pages": 10}}
+    >>> _infer(Job(file="a.pdf", pages=3), Ctx(candidates=["a.pdf"]), r) is None
+    True
+    >>> _infer(Job(file="a.pdf", pages=3), Ctx(candidates=["a.pdf", "b.pdf"]), r)
+    'which_file'
+    """
+    inf = rules.get("inference") or {}
+    names = list(dict.fromkeys(ctx.candidates))
+    if not inf.get("enabled") or not names:
+        return "print_it_without_offer"  # nothing to go on: confirm the one file the agent has
+    if len(names) > 1:
+        return "which_file"
+    if names != [base_name(job.file)]:
+        return "print_it_without_offer"
+    if ctx.mid_run and ctx.mid_run != names[0]:
+        return "unfinished_run"
+    if not job.known_pages or job.total > inf.get("max_pages", 10):
+        return "print_it_without_offer"
+    return None
 
 
 def gate(verdict, job=None, ctx=None, rules=None):
@@ -662,8 +701,12 @@ def gate(verdict, job=None, ctx=None, rules=None):
         return "ASK", "different_file"
     if kind == "paper_target" and job.ext not in rules["printable_extensions"]:
         return "ASK", "extension_not_printable"
+    allow_code = kind
     if kind == "paper_anaphoric" and not (ctx.offered or (verdict.again and ctx.last_printed)):
-        return "ASK", "print_it_without_offer"
+        asked = _infer(job, ctx, rules)
+        if asked:
+            return "ASK", asked
+        allow_code = "inferred_single_file"
     if kind in ("ambiguous", "screen", "info", "conflict", "standing_rule"):
         return "ASK", verdict.code or "not_an_order"
     if kind == "none":
@@ -680,7 +723,7 @@ def gate(verdict, job=None, ctx=None, rules=None):
         return "ASK", "over_page_limit"
     if ctx.used_today + job.total > ctx.day_budget:
         return "ASK", "over_day_budget"
-    return "ALLOW", kind
+    return "ALLOW", allow_code
 
 
 # --------------------------------------------------------------------------------------------------------------------
