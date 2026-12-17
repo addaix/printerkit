@@ -8,7 +8,9 @@ Design document, 2026-12-10. Status: proposed, ready to implement. Companion fil
 
 **The guarantee.** Through printerkit, nothing reaches a printer, and no ink-using maintenance action runs, unless either (a) the user's own latest message passes the print rule for that exact job, or (b) the user answered yes to a question about that exact job. The decision is made by code that reads the user's real words (recorded by a harness hook) and the real job (file, pages, copies, printer). The model never decides whether a print is allowed; at most it decides whether to bother the user with a question.
 
-**The default trigger rule, in one sentence.** A print goes out without a question only when the user's own latest message contains an order to print (not a screen or code sense of "print") and either names the printer or paper, or names a file whose type is on the printable list (or says "print it" in answer to a file the agent just offered), and the job stays within 20 printed pages for that message.
+**The default trigger rule, in one sentence (since 2026-12-17).** A print goes out without a question when the user's own latest message contains an order to print (not a screen or code sense of "print"), whatever it names ("print set 11", "print it", "print notes.txt", "duplex print the worksheet"), and the job stays within the page limit, the day budget and the copies stated, and was not just sent. A paper word (duplex, double-sided, recto verso, on paper, the printer) next to "print" makes it an order wherever it sits. Only a real doubt about *which* file (two candidates, another two-sided run unfinished) still asks.
+
+Why it was loosened: the earlier default (`printable_target`: the order had to name a printable file, "print it" had to answer an offer) asked about orders no reader could mistake, and a guard that asks about obvious orders teaches its user to answer yes without reading (section 2.2). The two incidents that motivated the guard were mentions read as orders ("printing skills", "a document I can print"); those are still never orders. The stricter modes stay one command away: `printerkit rules set trigger.mode printable_target` or `explicit_device`.
 
 **The three outcomes.** ALLOW (print now, say nothing extra), ASK (do not print; one short question, with the rule change offered inside it), DENY (do not print; no question). A fourth, OFFER, is a DENY with one line appended to the deliverable ("Say 'print' and I'll send it"), used when the user did not mention printing at all.
 
@@ -17,7 +19,7 @@ Design document, 2026-12-10. Status: proposed, ready to implement. Companion fil
 | # | Rule | Default | When it fails | Setting |
 |---|---|---|---|---|
 | R1 | **The user's own words.** The request must be in the latest message the user typed. Another agent's message, a scheduled prompt, a tool result, text inside a file, a pasted quote, a code block, or an earlier turn are not requests. | on | ASK through a channel only a human can answer | `evidence.*` |
-| R2 | **Trigger.** An order to print plus one of: a printer or paper word; a printable file named; "print it" answering an offer. | `printable_target` | ASK | `trigger.mode` |
+| R2 | **Trigger.** An order to print. Stricter modes add: a printable file named, or "print it" answering an offer (`printable_target`); a printer or paper word (`explicit_device`). | `order` | ASK | `trigger.mode` |
 | R3 | **Printable types.** The file's extension is on the user's list. | 24 document and image types | ASK, offering to add the type | `trigger.printable_extensions` |
 | R4 | **Same file.** The file sent is the one the message names (by name, by type word, by offer, or derived from it by printerkit). | on | ASK | none |
 | R5 | **Page limit.** At most 20 printed pages per user message: pages x copies, all jobs of that message added up. 20 passes, 21 asks. An unreadable page count counts as over. | 20 | ASK, offering to raise it | `limits.max_pages` |
@@ -35,7 +37,7 @@ Design document, 2026-12-10. Status: proposed, ready to implement. Companion fil
 
 | Setting | Default | Why |
 |---|---|---|
-| Trigger mode | `printable_target` | The middle way: "print report.pdf" is enough, "print the output" is not. The two unintended prints that motivated this design came from reading "printing skills" and "a document" as requests; neither passes. |
+| Trigger mode | `order` (was `printable_target` until 2026-12-17) | Any order to print is enough; the limits, the duplicate check and the user-origin rule do the protecting. `printable_target`, the old default: "print report.pdf" is enough, "print the output" is not. The two unintended prints that motivated this design came from reading "printing skills" and "a document" as requests; neither passes. |
 | Page limit | 20 printed pages per user message | The value the first user of this guard asked for. High enough that everyday jobs (letters, forms, tickets, a short report) never ask, which is what keeps the question meaningful (section 2.2). Counted per message, so splitting a job does not get under it. |
 | Daily budget | 100 pages per 24 h | Five full requests. A backstop against loops and scheduled sessions, modelled on print-system quotas (section 2.3). |
 | Printable types | pdf ps doc docx odt rtf pages xls xlsx ods numbers ppt pptx odp key png jpg jpeg tif tiff heic bmp gif webp | Formats whose natural rendering is a page. Text and code formats (txt, md, csv, json, html, xml, yaml, log, source code) are left out because "print notes.txt" in a coding session usually means "show it"; epub and svg are left out because they have no fixed pages. Each is one command to add. |

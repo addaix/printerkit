@@ -287,12 +287,14 @@ def test_a_yes_does_not_answer_a_which_file_question(env):
 
 
 def test_print_these_with_nothing_known_still_asks_to_confirm_the_file(env):
+    rules.apply_change("trigger.mode", "printable_target", old="order", because="test: the stricter mode")
     a = pdf(env["tmp"] / "a.pdf", 1)
     prompt("print these")
     assert "Just to be sure which one" in json.dumps(bash(f"printerkit print {a}"))
 
 
 def test_print_these_asks_when_the_file_is_long(env):
+    rules.apply_change("trigger.mode", "printable_target", old="order", because="test: the stricter mode")
     a = pdf(env["tmp"] / "long.pdf", 15)
     state.record("named", session="s1", files=["long.pdf"])
     prompt("print these")
@@ -310,6 +312,7 @@ def test_print_these_asks_when_another_two_sided_run_is_unfinished(env):
 
 
 def test_the_inference_can_be_switched_off(env):
+    rules.apply_change("trigger.mode", "printable_target", old="order", because="test: the stricter mode")
     a = pdf(env["tmp"] / "a.pdf", 1)
     rules.apply_change("inference.enabled", False, old=True, because="test")
     state.record("named", session="s1", files=["a.pdf"])
