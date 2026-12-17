@@ -1,7 +1,9 @@
 """The manual-duplex step pictures match the stack the user actually holds after pass 1.
 
-A queue whose driver reverses every job delivers pass 1 with page 1 on top; the pictures must say so
-rather than show the last front on top.
+The page on top after pass 1 follows the plan's *physical* first-pass order, not the queue's: a queue that
+reverses every job gets its files written reversed, so the sheets still come out in the planned order. Page 1
+is on top when the plan itself prints pass 1 last page first (face-up output) or first page first (face-down
+output, turned over to read); the pictures must say so rather than show the last front on top.
 """
 
 from pathlib import Path
@@ -29,13 +31,33 @@ def _names(images):
     return [Path(x).name for x in images]
 
 
-def test_reversing_driver_shows_page_one_on_top(five_page_pdf, tmp_path):
+def test_reversing_driver_does_not_change_the_pile(five_page_pdf, tmp_path):
+    """The queue reverses the file, the file is written reversed: pass 1 still comes out 1, 3, 5 (5 on top)."""
     r = pass_files(five_page_pdf, tmp_path, paper_path=REAR, driver_order="reverse")
+    assert r["files"]["pass1"]["pages"] == [5, 3, 1]
+    assert r["top_page_when_held"] == 5
+    names = _names(r["images"])
+    assert "hold-readable.png" in names
+    assert not any(n.endswith("-first.png") for n in names)
+
+
+@pytest.mark.parametrize("driver_order", ["normal", "reverse"])
+def test_page_one_on_top_when_the_plan_reverses_pass_one(five_page_pdf, tmp_path, driver_order):
+    """A front-cassette inkjet with face-up output prints pass 1 last page first, so page 1 is on top."""
+    r = pass_files(five_page_pdf, tmp_path, paper_path=ARCHETYPES["cassette_inkjet_face_up"], driver_order=driver_order)
+    assert r["physical"]["pass1"] == [5, 3, 1]
     assert r["top_page_when_held"] == 1
     names = _names(r["images"])
-    assert "hold-readable-first.png" in names
-    assert "hold-readable.png" not in names
+    assert "hold-readable-first.png" in names and "hold-readable.png" not in names
     assert all(Path(x).exists() for x in r["images"])
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("n", [4, 5])
+def test_every_step_has_a_picture(name, n):
+    p = plan(ARCHETYPES[name], Document(n))
+    top = top_page_when_held(pass_pages(n, p)[0], ARCHETYPES[name])
+    assert len(step_images(p.steps, first_on_top=top == 1)) == len(p.steps)
 
 
 def test_normal_driver_keeps_last_page_on_top_pictures(five_page_pdf, tmp_path):

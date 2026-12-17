@@ -727,7 +727,7 @@ def s_remove_after():
     art += t(180, 210, "last page, empty back", 14, 400, "middle", MUTED)
     return step(
         "Take out the leftover sheet",
-        ["Odd page count: one sheet is never fed.", "It is the last page: put it at the end."],
+        ["Odd page count: one sheet is never fed.", "Keep it aside: it is the last page,", "it goes at the end."],
         art,
     )
 
@@ -754,6 +754,33 @@ def s_check():
     )
 
 
+def s_turn_pile_over():
+    """Face-up output: pass 2 leaves the last sheet on top, its back up; one turn of the whole pile collates it."""
+    art = sheet(52, 58, 90, 126) + sheet(46, 52, 90, 126) + page(40, 46, 90, 126, "4", back=True, label_size=44)
+    art += qarrow(140, 70, 180, 20, 220, 70, BLUE)
+    art += sheet(232, 58, 90, 126) + sheet(226, 52, 90, 126) + page(220, 46, 90, 126, "1", label_size=44)
+    return step(
+        "Turn the whole pile over, once",
+        [
+            "The last back is on top as it comes out.",
+            "Turn the pile over as one block:",
+            "page 1 on top, all in order.",
+        ],
+        art,
+    )
+
+
+def s_last_sheet_at_bottom():
+    """Odd page count: the sheet with the last page (blank back) goes under the finished pile."""
+    art = sheet(76, 52, 100, 140) + sheet(70, 46, 100, 140) + page(64, 40, 100, 140, "1", label_size=48)
+    art += page(220, 120, 80, 112, "5", label_size=40) + qarrow(240, 112, 210, 80, 180, 150, ORANGE)
+    return step(
+        "Put the last sheet at the bottom",
+        ["The sheet with the last page", "(nothing on its back) goes under", "the pile, printed side up."],
+        art,
+    )
+
+
 STEP_FUNCS = {
     "print_odd_normal": lambda: s_print_odd(False),
     "print_odd_reverse": lambda: s_print_odd(True),
@@ -769,6 +796,8 @@ STEP_FUNCS = {
     "remove_leftover_after": s_remove_after,
     "set_aside_last_sheet_before": s_set_aside_before,
     "check_result": s_check,
+    "turn_pile_over": s_turn_pile_over,
+    "last_sheet_at_bottom": s_last_sheet_at_bottom,
 }
 
 

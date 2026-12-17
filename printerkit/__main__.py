@@ -290,22 +290,76 @@ def cmd_maintain(a):
 
 def cmd_duplex(a):
     from . import duplex
-    from .duplex import planner
+    from .duplex import calibrate, planner
+    from .util import data_dir
 
     p = _profile(a.printer)
-    path = planner.ARCHETYPES[a.paper_path or p.get("paper_path") or "rear_feed_inkjet"]
-    order = a.driver_order if a.driver_order != "auto" else duplex.driver_output_order(p.get("queue", ""))
-    if a.action == "plan":
-        pl = planner.plan(path, planner.Document(a.pages, binding=a.binding), first_pass_reversed=order == "reverse")
-        top = duplex.top_page_when_held(duplex.pass_pages(a.pages, pl)[0], path)
+    queue = p.get("queue", "")
+    facts = duplex.paper_facts(queue) if queue else {}
+    order = a.driver_order if a.driver_order != "auto" else facts.get("driver_order", {}).get("value", "normal")
+    if a.action == "calibrate":
+        files = calibrate.calibration_files(a.out or data_dir() / "duplex-calibration", driver_order=order)
+        face = facts.get("output_face_up")
         return {
+            "printer": p["name"],
+            "driver_order": order,
+            "read_from_printer": facts,
+            "files": files,
+            "steps": [
+                "Load exactly two blank sheets.",
+                f"Print pass 1 with `printerkit print {files['pass1']['path']}`.",
+                (
+                    "Ask question 1. Then: pick the two sheets up, printed side toward you, text upright (turn them "
+                    "over first if they landed face down), and load them without flipping: in a rear tray, keep the "
+                    "side facing you toward you and slide the bottom edge into the slot; in a flat tray, tip them away "
+                    "from you onto the tray, so the side facing you faces up and its top edge points into the printer."
+                ),
+                f"Print pass 2 with `printerkit print {files['pass2']['path']}`.",
+                "Ask questions 2 and 3.",
+            ],
+            "questions": list(calibrate.QUESTIONS)
+            + ([] if face and face.get("confidence") == "read" else ["Did the sheets land printed side up?"])
+            + ([] if a.tray or _registered_tray(p) else ["Does the paper stand up in a rear tray, or lie flat?"]),
+            "then": f"printerkit duplex learn --printer {p['name']} --top N --other 2|4 --side back|same "
+            "--upside-down yes|no [--tray upright|flat] [--face-up yes|no]",
+        }
+    if a.action == "learn":
+        tray = a.tray or _registered_tray(p)
+        face = facts.get("output_face_up")
+        face_up = {"yes": True, "no": False}.get(a.face_up or "")
+        if face_up is None and face and face.get("confidence") == "read":
+            face_up = face["value"]
+        if tray is None or face_up is None or a.other is None or a.side is None or a.upside_down is None:
+            raise PrinterkitError("learn needs --other, --side, --upside-down, and --tray / --face-up when not known")
+        path = calibrate.solve(tray, face_up, other=a.other, side=a.side, upside_down=a.upside_down == "yes", top=a.top)
+        saved = duplex.save_paper_path(p["name"], path, source="user_test")
+        return {"printer": p["name"], "paper_path": path.__dict__, "source": "user_test", "saved": str(saved)}
+
+    path, source, notes = duplex.resolve_paper_path(
+        p["name"], stated=a.paper_path, registered=p.get("paper_path"), facts=facts
+    )
+    if a.action == "plan":
+        pl = planner.plan(path, planner.Document(a.pages, binding=a.binding))
+        fronts, backs = duplex.pass_pages(a.pages, pl)
+        top = duplex.top_page_when_held(fronts, path)
+
+        def file_order(pages):
+            return pages[::-1] if order == "reverse" else pages
+
+        return {
+            "paper_path_source": source,
             "driver_order": order,
             "top_page_when_held": top,
             "steps": list(pl.steps),
             "move": pl.move,
             "first_pass": pl.first_pass_order,
             "second_pass": pl.second_pass_order,
+            "pass1": {"comes_out": fronts, "file": file_order(fronts)},
+            "pass2": {"comes_out": backs, "file": file_order(backs)},
             "odd": pl.odd_page_handling,
+            "turn_pile_over": pl.turn_pile_over,
+            "finish": duplex.finish_text(pl, a.pages),
+            "notes": list(pl.notes) + notes,
             "images": [
                 str(duplex.image_for(s, after=(pl.steps[i - 1] if i else ""), first_on_top=top == 1))
                 for i, s in enumerate(pl.steps)
@@ -313,10 +367,19 @@ def cmd_duplex(a):
             ],
         }
     if a.action == "split":
-        return duplex.pass_files(
+        r = duplex.pass_files(
             a.pdf, a.out or Path(a.pdf).parent, paper_path=path, binding=a.binding, driver_order=order
         )
-    raise PrinterkitError("duplex: plan or split")
+        r["paper_path_source"], r["notes"] = source, list(r["plan"]["notes"]) + notes
+        return r
+    raise PrinterkitError("duplex: plan, split, calibrate or learn")
+
+
+def _registered_tray(p):
+    from .duplex.planner import ARCHETYPES
+
+    arche = ARCHETYPES.get(p.get("paper_path") or "")
+    return arche.tray if arche else None
 
 
 def _exists(duplex, step):
@@ -551,8 +614,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--printer", "-p")
     p.add_argument("--after", help="next: the last step done")
 
-    p = verb("duplex", cmd_duplex, "manual two-sided printing: plan the steps, or split a PDF into two passes")
-    p.add_argument("action", choices=["plan", "split"])
+    p = verb(
+        "duplex",
+        cmd_duplex,
+        "manual two-sided printing: plan the steps, split a PDF into two passes, or learn the paper path "
+        "(calibrate: write the two-sheet test; learn: store the answers)",
+    )
+    p.add_argument("action", choices=["plan", "split", "calibrate", "learn"])
     p.add_argument("pdf", nargs="?")
     p.add_argument("--pages", type=int, default=2)
     p.add_argument("--binding", default="long", choices=["long", "short"])
@@ -565,6 +633,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--out")
     p.add_argument("--printer", "-p")
+    p.add_argument("--tray", choices=["upright", "flat"], help="learn: the paper stands in a rear tray, or lies flat")
+    p.add_argument("--face-up", choices=["yes", "no"], help="learn: pass 1 landed printed side up")
+    p.add_argument("--top", type=int, help="learn: the number on top of the pile after pass 1")
+    p.add_argument("--other", type=int, choices=[2, 4], help="learn: the other number on the sheet with the 1")
+    p.add_argument("--side", choices=["back", "same"], help="learn: on the back of the 1, or printed over it")
+    p.add_argument("--upside-down", choices=["yes", "no"], help="learn: the other number reads upside down")
 
     p = verb(
         "manuals",

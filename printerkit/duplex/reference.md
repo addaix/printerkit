@@ -11,11 +11,12 @@
 You are helping a user print both sides of the paper on a **simplex** (one-sided) printer, i.e. **manual duplex** (also called *hand duplexing* or *manual 2-sided printing*). Do this:
 
 1. **Prefer the driver's own manual-duplex mode** if one exists (e.g. Windows driver "2-sided printing: Manual", Word's "Manually Print on Both Sides"). It handles page order for you; you still guide the reload (steps 4–6 below) [1][6][8].
-2. **Get the printer's paper-path properties** (Section 4): tray geometry, **A** (which side gets printed), **B** (output face-up/down), **C** (which sheet is fed first), **L** (which edge leads). Look in order at: known archetype (Table 4.3) → the manual's wording → IPP attributes → the user's **corner-mark test** (`images/diagnose/test-corner-mark.png`).
+2. **Get the printer's paper-path properties** (Section 4): tray geometry, **A** (which side gets printed), **B** (output face-up/down), **C** (which sheet is fed first), **L** (which edge leads). Look in order at: what the print system says (`printerkit.duplex.paper_facts`: the queue's page order, and B on a driverless queue) → a stored profile (from the two-sheet test) → known archetype (Table 4.3) → the manual's wording → the user's **two-sheet test** (`printerkit duplex calibrate`, Section 4.2). `printerkit duplex plan` refuses to guess when none of these is known.
 3. **Get the document's properties:** page count *N* (its **parity**) and **binding edge** (long, the default, or short).
-4. **Call the planner:** `printerkit.duplex.plan(PaperPath(...), Document(n_pages, binding))`. It returns the **move** (keep / book flip / calendar flip / spin 180°), the **second-pass order** (normal / reverse), the **odd-page handling**, and an ordered list of **step ids**. Each step id has an illustration in `images/steps/` (step id `move_calendar_flip` → `images/steps/move-calendar-flip.png`).
+4. **Call the planner:** `printerkit.duplex.plan(PaperPath(...), Document(n_pages, binding))`. It returns the **move** (keep / book flip / calendar flip / spin 180°), the physical **order of each pass** (normal / reverse, chosen so the finished pile is collated), the **odd-page handling**, whether the user must **turn the finished pile over** once, and an ordered list of **step ids**. Each step id has an illustration in `images/steps/` (step id `move_calendar_flip` → `images/steps/move-calendar-flip.png`).
 5. **Walk the user through the steps one at a time**, showing the step's image. If the procedure is new to the user, or the job is long, suggest a **4-page test first** (`images/diagnose/test-four-page-document.png`).
 6. **After the first sheet of pass 2, ask the user to check it.** If it is wrong, map the symptom to a cause with Section 9 and re-plan. Never let a long job continue after a wrong first sheet.
+7. **Finish:** quote the plan's `finish` sentence. With face-up output it is "turn the whole pile over once" (`steps/turn-pile-over`); with an odd page count the last sheet goes under the pile (`steps/last-sheet-at-bottom`).
 
 Show images only when they help. Section 10 says when to use each one.
 
@@ -108,19 +109,20 @@ Whatever the output face, **the last sheet printed lands on top** of the output 
 ### 4.2 How to obtain them
 1. **Archetype by model** (Table 4.3), then confirm.
 2. **Manual wording.** "Load … with the print side facing up" → A = up. Canon's G3020 manual says to load the rear tray in portrait orientation with the print side facing up [4]. Brother's manual-feed slot instructions say to put the side to be printed first face-up, top edge first [6].
-3. **IPP / driver metadata (hints only).** IPP defines an `output-bin` extension (PWG 5100.2) [14], and the PWG has referred to a `page-delivery` attribute that describes delivery order/face [15]. Many consumer printers report these incompletely: treat them as hints. Some enterprise drivers expose "Output delivery: face up / face down / reverse order" [13].
+3. **The print system (read automatically).** `printerkit.duplex.paper_facts(queue)` reads the queue's files, never the printer: the page order (`lpoptions outputorder`, then the PPD's `*DefaultOutputOrder`) and, when it can, B. On a driverless queue (AirPrint / IPP Everywhere) CUPS derives `*DefaultOutputOrder` from the output tray the printer reports, and `Reverse` goes with last-to-first stacking, i.e. face-up delivery: printerkit reads `Reverse` there as B = up (`confidence: "read"`) and refuses a stored paper path that contradicts it. `Normal` is also what a printer that reports nothing gets, and a vendor PPD's order is the vendor's choice, so those are hints only. A `*DefaultOutputBin` named face-up / face-down is read too. IPP itself defines an `output-bin` extension (PWG 5100.2) [14], and the PWG has referred to a `page-delivery` attribute [15]; many consumer printers report these incompletely. Some enterprise drivers expose "Output delivery: face up / face down / reverse order" [13]. A, C and L are not reported anywhere.
 4. **Corner-mark test** (authoritative, one sheet). The user draws a pencil arrow on the side they see in the tray, pointing toward the edge that goes into the printer, then prints a page with "TOP" at the top and a big "1". Arrow on the printed side → A = up. Arrow pointing at "TOP" → L = page top first. While at it: did the sheet land printed side up (B)? Image: `images/diagnose/test-corner-mark.png`.
-5. **4-page test** (end-to-end check of the full plan). Image: `images/diagnose/test-four-page-document.png`.
+5. **Two-sheet test** (`printerkit duplex calibrate`, then `printerkit duplex learn`; authoritative for A, C and L). It writes two 2-page files: pass 1 prints a big 1 and 3, pass 2 a big 2 and 4, each marked TOP, in the order that makes them come out 1, 3 then 2, 4 on this queue. Between the passes the user holds the sheets readable and reloads them **without flipping**. Then three questions: which number was on top after pass 1 (it must be 3: a 1 means the queue's page order was misread), which number is also on the sheet with the 1 and on which side (its back, or over it), and whether it reads upside down. The eight possible paper paths (A × C × L, for the known tray and B) give eight distinct answers (`printerkit.duplex.simulate.calibration_outcome`), so the answers pick one, stored with `source='user_test'`.
+6. **4-page test** (end-to-end check of the full plan). Image: `images/diagnose/test-four-page-document.png`.
 
 ### 4.3 Archetypes (typical values; confirm before trusting)
-| Archetype (`ARCHETYPES` key) | Examples | tray | A | B | Move | 2nd pass | Odd *N* |
-|---|---|---|---|---|---|---|---|
-| `rear_feed_inkjet` | Canon PIXMA G3020 / G-series, Epson rear-feed | upright | up | up | **calendar flip** | normal | leftover sheet stays in tray: remove after |
-| `cassette_laser_face_down` | most mono lasers, cassette + top tray | flat | down | down | **keep** | normal | remove after |
-| `cassette_inkjet_face_up` | front-cassette inkjets (U-turn path) | flat | down | up | **keep** | **reverse** | set the last sheet aside **before** pass 2 |
-| `manual_slot_laser_face_down` | manual feed / MP slot, prints the face-up side | flat | up | down | **book flip** | **reverse** | set aside before |
+| Archetype (`ARCHETYPES` key) | Examples | tray | A | B | Move | 1st pass | 2nd pass | Odd *N* | Finish |
+|---|---|---|---|---|---|---|---|---|---|
+| `rear_feed_inkjet` | Canon PIXMA G3020 / G-series, Epson rear-feed | upright | up | up | **calendar flip** | normal | normal | leftover sheet stays in tray: remove after | **turn the pile over** |
+| `cassette_laser_face_down` | most mono lasers, cassette + top tray | flat | down | down | **keep** | **reverse** | **reverse** | set the last sheet aside **before** pass 2 | in order as it is |
+| `cassette_inkjet_face_up` | front-cassette inkjets (U-turn path) | flat | down | up | **keep** | **reverse** | normal | remove after | **turn the pile over** |
+| `manual_slot_laser_face_down` | manual feed / MP slot, prints the face-up side | flat | up | down | **book flip** | normal | **reverse** | set aside before | in order as it is |
 
-The values come from `python -m printerkit.duplex.planner`. The cassette-inkjet case can also be done by **reversing pass 1** instead (`first_pass_reversed=True` → second pass normal). That is Epson's published front-feed recipe [1].
+Orders are **physical** (the order the sheets come out). The values come from `python -m printerkit.duplex.planner`. With an odd *N* the sheet with the last page goes under the finished pile, printed side up. The cassette-inkjet row is Epson's published front-feed recipe (pass 1 last page first) [1]. The cassette-laser row differs from the familiar "both passes in normal order": that gets every back right too, but leaves the finished pile with its sheets in reverse order (5 6, 3 4, 1 2 from the top); `plan(..., first_pass_reversed=False)` still gives it, with `collated=False`.
 
 Ready-made strips per archetype: `images/recipes/recipe-<archetype>-odd-pages.png` and `…-even-pages.png`.
 
@@ -129,7 +131,7 @@ Ready-made strips per archetype: `images/recipes/recipe-<archetype>-odd-pages.pn
 ## 5. Document properties
 - **Page count *N*** and its **parity**. Use the page count *after* imposition/N-up, i.e. physical pages.
 - **Binding edge.** Long-edge (book, default) or short-edge (notepad/calendar). Short-edge swaps B ↔ C and K ↔ S. Landscape documents still use the driver's long/short-edge vocabulary: **long-edge ⇒ the same edge leads again** in the feed frame. Image: `images/concepts/binding-edge.png`.
-- **First-pass order.** Normal unless the app or driver defaults to reverse (some do; Acrobat users have noted counter-intuitive "Reverse pages" behaviour [17]). Pass the actual value as `first_pass_reversed`.
+- **First-pass order.** The planner chooses it (Section 6, collation rule); it is the *physical* order. If the app or driver reverses every job (some do; Acrobat users have noted counter-intuitive "Reverse pages" behaviour [17]; many face-up inkjet queues default to `*DefaultOutputOrder: Reverse`), send each pass in the opposite order so it comes out in the planned one. `pass_files` does that from the queue's page order. Pass `first_pass_reversed` only to force a choice.
 
 ---
 
@@ -143,9 +145,11 @@ Then `move = {(no swap, no top_down): keep, (no swap, top_down): spin, (swap, no
 
 **Order rule (count the reversals).** Start at 1 (the output pile is last-on-top). Add 1 for each of: first pass printed in reverse; a face-down pile turned to the reading pose; a B/C move; feeding from the bottom of the stack. **Even total ⇒ sheet 1 is fed first ⇒ print pass 2 in normal order; odd ⇒ reverse.** Image: `images/concepts/rule-count-reversals.png`.
 
+**Collation rule (the finished pile).** The backs landing on the right sheets is not enough: the finished pile must read 1, 2, 3… once picked up, after at most one turn of the whole pile. Every sheet of pass 2 lands on top of the output pile. Face-up output: the backs face up, so sheet 1 must come out **first** (pass 2 **normal**): the pile then has page *N* on top and, **turned over once**, reads 1, 2, 3…. Face-down output: the fronts face up, so sheet 1 must come out **last** (pass 2 **reverse**): the pile reads 1, 2, 3… as it is. Reversing pass 1 flips the parity of the reversal count, so exactly one first-pass order gives that second-pass order; `plan` picks it (`collating_first_pass`). A plan with a forced first pass that breaks this says so (`collated=False`, a note). Example of the failure: a rear-tray inkjet with face-up output whose queue prints last page first. Sending the files in page order makes pass 1 come out 9, 7, …, 1; the reversal count then asks for pass 2 to come out 10, 8, …, 2; every back is right, but the pile has page 2 on top with page 1 behind it, then 4 over 3, and each sheet has to be turned by hand. Sending pass 1 as 9, 7, …, 1 (comes out 1, 3, …, 9) and pass 2 as 10, 8, …, 2 (comes out 2, 4, …, 10) fixes it: turn the pile over once, done.
+
 **Parity rule.** If *N* is odd:
-- pass 2 **normal** → the last sheet is never fed. It stays in the tray; tell the user to take it out and put it at the end (`remove_leftover_after`).
-- pass 2 **reverse** → the last sheet would be fed first and every back shifts by one. Tell the user to set it aside **before** reloading (`set_aside_last_sheet_before`), or add a blank page to the document so *N* is even. CUPS/cups-filters sometimes inserts a blank page itself in this case (users have reported an "extra blank page" with `page-set=even` + `outputorder=reverse`) [11]. Account for that if you drive CUPS.
+- pass 2 **normal** → the last sheet is never fed. It stays in the tray; tell the user to take it out (`remove_leftover_after`) and, once the pile is finished (turned over if planned), to put it under the pile, printed side up (`last_sheet_at_bottom`).
+- pass 2 **reverse** → the last sheet would be fed first and every back shifts by one. Tell the user to set it aside **before** reloading (`set_aside_last_sheet_before`), or add a blank page to the document so *N* is even. CUPS/cups-filters sometimes inserts a blank page itself in this case (users have reported an "extra blank page" with `page-set=even` + `outputorder=reverse`) [11]. Account for that if you drive CUPS. The set-aside sheet goes under the finished pile, printed side up (`last_sheet_at_bottom`).
 
 Image: `images/concepts/rule-odd-page-parity.png`. **This odd-page trap is the most common "it only goes wrong sometimes" cause.**
 
@@ -166,14 +170,17 @@ Example (CUPS, rear-feed inkjet, long-edge binding):
 lp -d PRINTER -o page-set=odd  -o outputorder=normal doc.pdf   # pass 1
 # user: hold readable → calendar flip → slide into rear tray
 lp -d PRINTER -o page-set=even -o outputorder=normal doc.pdf   # pass 2
+# user: turn the finished pile over once
 ```
+
+**What printerkit does instead: explicit pass files.** `pass_files` writes each pass as its own PDF, in the order that makes the sheets come out in the planned physical order on this queue (reversed when the queue prints every job last page first), and the file is printed as it is. The alternative, keeping each file in page order and putting `-o outputorder=normal|reverse` on the job, was not chosen: the order would then live in a job option that every caller (and every agent) must remember to pass, some filters and apps handle the order option inconsistently [11][12], and the guard could no longer tell from the file alone which sheets a pass prints. The cost of files is that printerkit must know the queue's page order; it reads it (`paper_facts`), `--driver-order` overrides it, and the two-sheet test checks it (question 1).
 
 ---
 
 ## 8. Guiding the user (conversation pattern)
 
 1. **Confirm the job:** page count, long-edge (default) or short-edge, paper. Warn against glossy or coated paper and let inkjet pages **dry** before reloading. Manual duplexing can also dirty the printer faster [7], and some manuals advise plain paper only [6].
-2. **Establish properties.** If unknown, run the corner-mark test (show `test-corner-mark`). If the printer is unknown and the job is long, run the 4-page test.
+2. **Establish properties.** If unknown (`printerkit duplex plan` refuses), run the two-sheet test (`printerkit duplex calibrate`, then `learn`). If the printer is unknown and the job is long, run the 4-page test as well.
 3. **Print pass 1.** Show `steps/print-odd-normal` (or `-reverse`). Tell the user to wait until all sheets are out.
 4. **Hold readable.** Show `steps/hold-readable`. This is the normalisation step: insist on it.
 5. **Odd-page set-aside** (only if planned): `steps/set-aside-last-sheet-before`.
@@ -181,7 +188,8 @@ lp -d PRINTER -o page-set=even -o outputorder=normal doc.pdf   # pass 2
 7. **Load:** `steps/load-upright-tray` or `steps/load-flat-tray`. Remind them to align the paper guides.
 8. **Print pass 2**, then **stop after the first sheet** if the printer allows it (or tell the user to watch it). Show `steps/check-result`.
 9. **Leftover** (if planned): `steps/remove-leftover-after`.
-10. If something is wrong, use Section 9, re-plan, and offer to re-print only the affected pages.
+10. **Finish:** quote the plan's `finish` sentence. Face-up output: `steps/turn-pile-over` ("turn the whole pile over once, as one block"). Odd *N*: `steps/last-sheet-at-bottom`.
+11. If something is wrong, use Section 9, re-plan, and offer to re-print only the affected pages.
 
 For a whole procedure at once (e.g. the user asks "just show me how"), show the matching `images/recipes/recipe-*.png` strip.
 
@@ -197,6 +205,7 @@ User-facing wording rules: one action per message; plain words ("the side you ca
 | Back upside down (`diagnose/symptom-back-upside-down`) | wrong **edge** | compose with S (B↔C, K↔S). Check L, binding, tray geometry. |
 | Backs on the wrong fronts, e.g. 1\|6 3\|4 5\|2 (`diagnose/symptom-backs-mismatched`) | wrong **order** | flip the second-pass order. Check B, C and the app's default order. |
 | Every back shifted by one, e.g. 1\|– 3\|2 5\|4 (`diagnose/symptom-backs-shifted-by-one`) | **parity**: odd *N* with reverse pass 2 | set the last sheet aside before pass 2, or pad to even *N*. Check CUPS blank-page insertion [11]. |
+| Every back right, but the finished pile reads 2 1 4 3 … (each sheet shows its back first) or 5 6 3 4 1 2 (sheets in reverse) | pass orders that get the backs right but not the **collation** (Section 6) | re-plan without forcing `first_pass_reversed`; check the queue's page order (`paper_facts`, or the two-sheet test's question 1); quote the `finish` step |
 | Two symptoms at once | two wrong choices | apply both fixes. Remember two mistakes can also cancel, so a "working" run doesn't prove the model. Confirm the properties with the corner-mark test. |
 | Jams / smears on pass 2 | curl, wet ink, wrong paper | let the sheets dry, flatten the stack, feed fewer sheets, use plain paper [6][7] |
 
@@ -247,8 +256,10 @@ All images exist as `.svg` (vector, editable) and `.png` (2× raster). They have
 | `print_even_reverse` → `images/steps/print-even-reverse` | pass 2, reverse order |
 | `remove_leftover_after` → `images/steps/remove-leftover-after` | odd *N* + normal pass 2 |
 | `check_result` → `images/steps/check-result` | verify the first sheet |
+| `turn_pile_over` → `images/steps/turn-pile-over` | face-up output: turn the finished pile over once |
+| `last_sheet_at_bottom` → `images/steps/last-sheet-at-bottom` | odd *N*: the last sheet goes under the pile |
 
-The pictures that show a page number on the held stack (`hold-readable`, the four `move-*`, and `load-upright-tray-after-{calendar,book}-flip`) assume pass 1 came out with the last front on top. Each has a `-first` variant for a stack with page 1 on top (`top_page_when_held == 1`, e.g. a driver that reverses every job); `image_for(..., first_on_top=True)` and `step_images` pick it, and the CLI's `images` list already does.
+The pictures that show a page number on the held stack (`hold-readable`, the four `move-*`, and `load-upright-tray-after-{calendar,book}-flip`) assume pass 1 came out with the last front on top. Each has a `-first` variant for a stack with page 1 on top (`top_page_when_held == 1`: the plan prints pass 1 last page first on a face-up printer, or first page first on a face-down one; the queue's own order does not matter, since the pass files undo it); `image_for(..., first_on_top=True)` and `step_images` pick it, and the CLI's `images` list already does.
 
 ### 10.4 Recipes (whole procedure, numbered strip)
 `images/recipes/recipe-{rear-feed-inkjet | cassette-laser-face-down | cassette-inkjet-face-up | manual-slot-laser-face-down}-{odd|even}-pages`. Use them when the printer matches an archetype and the user wants the overview. For other combinations, show the step images in sequence, or regenerate a strip with `tools/build_duplex_images.py` (`recipe(title, subtitle, plan.steps)`).
@@ -259,7 +270,8 @@ The pictures that show a page number on the held stack (`hold-readable`, the fou
 
 - Rear tray, portrait, **print side facing up** [4] → `tray='upright'`, A = up. Single-sheet corner-mark test by the user: the page top enters first (L).
 - Rear-feed path: sheets exit at the front **printed side up** (B = up; confirm by looking).
-- `plan(ARCHETYPES['rear_feed_inkjet'], Document(5))` → move **calendar flip**, pass 2 **normal**, odd *N*: **remove the leftover sheet after**. Reversals: tray 1 + flip 1 = 2 (even).
+- `plan(ARCHETYPES['rear_feed_inkjet'], Document(5))` → move **calendar flip**, pass 1 and pass 2 **normal** (physical), odd *N*: **remove the leftover sheet after**, then **turn the pile over** and put the last sheet under it. Reversals: tray 1 + flip 1 = 2 (even).
+- Its driverless queue prints every job last page first (`*DefaultOutputOrder: Reverse`), so the pass files are written reversed (pass 1 file 9, 7, 5, 3, 1 for 10 pages; pass 2 file 10, 8, 6, 4, 2) and come out 1, 3, … and 2, 4, …. That `Reverse` is also printerkit's evidence for face-up output.
 - In the tray's own frame, this is "turn it like a book page, keeping the top edge down", the same move as seen from another frame (B·S = C). Never mix the two wordings with one user.
 - This agrees with Epson's rear-feed recipe: odd pages without "Print Last Page First", flip the printed pages over, load them top edge first, then print the even pages [1].
 - Strip: `images/recipes/recipe-rear-feed-inkjet-odd-pages.png`.
@@ -270,7 +282,8 @@ The pictures that show a page number on the held stack (`hold-readable`, the fou
 
 - `planner.py` is pure and dependency-free: frozen dataclasses `PaperPath`, `Document`, `DuplexPlan`; the function `plan(...)`; `compose(...)` for V₄; `ARCHETYPES`. Run `python -m printerkit.duplex.planner` for the doctests and the archetype table.
 - Store a learned `PaperPath` per printer (keyed by IPP `printer-make-and-model` or device id) once the user has confirmed it, so the test is needed only once.
-- Treat the corner-mark test result as ground truth over manuals and IPP hints. Record its provenance (`source='user_test' | 'manual' | 'ipp' | 'archetype'`).
+- `simulate.py` moves modelled sheets through tray, printer, output pile and the user's hands, independently of the reversal counting; the tests run every plan through it (all 32 paper paths, both bindings, odd and even *N*, both queue orders) and check both the backs and the finished pile. Use it to check any change to the rules.
+- Treat the two-sheet (or corner-mark) test result as ground truth over manuals and IPP hints. Record its provenance (`source='user_test' | 'manual' | 'ipp' | 'archetype'`).
 - When a symptom is reported, update the stored properties with the inverse of the fix (Section 9) and re-plan, rather than patching a single job.
 - Images are generated from code (`tools/build_duplex_images.py`, needs `rsvg-convert` for PNGs), so wording and style can be localised or re-themed in one place.
 
