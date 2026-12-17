@@ -161,11 +161,13 @@ _FILLER_FR = (
     r"(?:(?:ok|oui|ouais|d'accord|super|merci|parfait|bon|bien|alors|maintenant|puis|et|aussi|stp|svp"
     r"|s'il te plait|vas-y|allez|ensuite|enfin|donc|tiens|mais)\b[\s,!:]*)*"
 )
+# How to print, said before the verb: "duplex print set 11", "let's double-sided print it" are still orders.
+_MODE_EN = r"(?:(?:duplex|double[- ]sided|two[- ]sided|both[- ]sided|one[- ]sided|single[- ]sided|colou?r|b&w|black and white) )?"
 _REQ_EN = re.compile(
-    r"(?:(?:^|,)\W*" + _FILLER_EN + r"(?:go ahead and |let's |lets )?(?:re)?print\b)"
-    r"|\b(?:can|could|would|will) you (?:please |kindly |also |just |now |go ahead and )*(?:re)?print\b"
+    r"(?:(?:^|,)\W*" + _FILLER_EN + r"(?:go ahead and |let's |lets )?" + _MODE_EN + r"(?:re)?print\b)"
+    r"|\b(?:can|could|would|will) you (?:please |kindly |also |just |now |go ahead and )*" + _MODE_EN + r"(?:re)?print\b"
     r"|\b(?:i want|i need|i'd like|i would like) you to (?:re)?print\b"
-    r"|\b(?:please|pls) (?:re)?print\b"
+    r"|\b(?:please|pls) " + _MODE_EN + r"(?:re)?print\b"
     r"|\bhelp (?:me|us) (?:to )?(?:re)?print\b"  # "help me print this PDF" is an order to the agent, not the user printing
     r"|\b(?:go ahead and|feel free to|you can|you may|you should) (?:re)?print\b"
     r"|\b(?:and|then|and then) (?:please |also |just )?(?:re)?print\b"
