@@ -80,7 +80,7 @@ DEFAULT_RULES = {
         "hp",
         "printer",
     ],  # extended at run time from the installed printers
-    "trigger_mode": "printable_target",  # or "explicit_device", or "ask_always"
+    "trigger_mode": "order",  # or "printable_target", "explicit_device", "ask_always"
 }
 
 
@@ -421,6 +421,9 @@ def _clause(clause, rules, rx):
         return Verdict("ambiguous", "for_later", "printing is for later, not now")
     if _SCREEN_SINK.search(masked):
         return Verdict("screen", "screen_sense", "print to the screen")
+    if has_device and _PRINT_VERB.search(masked):
+        # "duplex print set 11", "print it recto verso": nobody prints two-sided to a screen
+        return Verdict("paper_explicit", "", "says print with a paper word")
     if not request and not device_request:
         return Verdict("ambiguous", "not_an_order", "mentions printing without asking for it")
     if has_device or device_request:
@@ -703,11 +706,16 @@ def gate(verdict, job=None, ctx=None, rules=None):
         return "ASK", "no_printer_word"
     if kind == "paper_target" and not _linked(verdict, job, rules):
         return "ASK", "different_file"
-    if kind == "paper_target" and job.ext not in rules["printable_extensions"]:
+    trusting = rules["trigger_mode"] == "order"  # the user's order is enough; limits and duplicates still apply
+    if kind == "paper_target" and job.ext not in rules["printable_extensions"] and not trusting:
         return "ASK", "extension_not_printable"
     allow_code = kind
+    if trusting and kind == "ambiguous" and verdict.code in ("no_printer_word_or_file", "extension_not_printable"):
+        kind = allow_code = "paper_described"
     if kind == "paper_anaphoric" and not (ctx.offered or (verdict.again and ctx.last_printed)):
         asked = _infer(job, ctx, rules)
+        if asked and trusting and asked not in ("which_file", "unfinished_run"):
+            asked = None  # trusted: only a real doubt about which file is still asked
         if asked:
             return "ASK", asked
         allow_code = "inferred_single_file"

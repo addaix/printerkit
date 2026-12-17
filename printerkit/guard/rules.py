@@ -35,7 +35,7 @@ DEFAULTS = {
     "schema": 1,
     "mode": "enforce",  # enforce | ask_always | deny_all | off
     "trigger": {
-        "mode": "printable_target",  # printable_target | explicit_device
+        "mode": "order",  # order | printable_target | explicit_device
         "printable_extensions": [
             "pdf",
             "ps",
@@ -104,7 +104,7 @@ DEFAULTS = {
 }
 
 MODE_ORDER = ["deny_all", "ask_always", "enforce", "off"]  # stricter -> looser
-TRIGGER_ORDER = ["explicit_device", "printable_target"]
+TRIGGER_ORDER = ["explicit_device", "printable_target", "order"]
 LOOSER_IF_LARGER = {
     "limits.max_pages",
     "limits.pages_per_day",
@@ -297,7 +297,7 @@ def flat(rules: dict, *, extra_aliases=()) -> dict:
 
 EXPLAIN = {
     "mode": "enforce: the rules below decide; ask_always: every print asks; deny_all: nothing prints; off: no guard",
-    "trigger.mode": "printable_target: 'print report.pdf' is enough; explicit_device: the message must say printer or paper",
+    "trigger.mode": "order: any order to print is enough ('print set 11', 'print it'); printable_target: the order must name a printable file; explicit_device: the message must say printer or paper",
     "trigger.printable_extensions": "file types that 'print <file>' may send without a question",
     "trigger.paper_nouns": "words that mean paper by themselves ('print the invoice')",
     "trigger.offers": "after the agent offered a file, 'print it' prints that file",
