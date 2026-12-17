@@ -339,6 +339,10 @@ def cmd_duplex(a):
         p["name"], stated=a.paper_path, registered=p.get("paper_path"), facts=facts
     )
     if a.action == "plan":
+        if a.pages is None:  # "duplex plan file.pdf" plans for the file's own page count
+            from pypdf import PdfReader
+
+            a.pages = len(PdfReader(str(a.pdf)).pages) if a.pdf else 2
         pl = planner.plan(path, planner.Document(a.pages, binding=a.binding))
         fronts, backs = duplex.pass_pages(a.pages, pl)
         top = duplex.top_page_when_held(fronts, path)
@@ -622,7 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("action", choices=["plan", "split", "calibrate", "learn"])
     p.add_argument("pdf", nargs="?")
-    p.add_argument("--pages", type=int, default=2)
+    p.add_argument("--pages", type=int, default=None, help="page count (default: read from the pdf, else 2)")
     p.add_argument("--binding", default="long", choices=["long", "short"])
     p.add_argument("--paper-path")
     p.add_argument(
