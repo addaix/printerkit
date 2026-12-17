@@ -6,7 +6,8 @@ module adds what a tool needs around them:
 - :func:`pass_files` writes the two passes as explicit PDFs (odd fronts, even backs, in the planned
   order), so no driver option (``page-set``, ``outputorder``) and no driver quirk decides the order,
   and the guard counts exactly the sheets of each pass.
-- :func:`image_for` maps a step id to its picture, for showing the user one step at a time.
+- :func:`image_for` maps a step id to its picture, for showing the user one step at a time; :func:`step_images`
+  does it for a whole plan, picking the page-1-on-top variants when ``top_page_when_held`` is 1.
 - :func:`load_paper_path` / :func:`save_paper_path` remember a printer's paper path once the user
   confirmed it (by the corner-mark test), with where the values came from.
 
@@ -44,24 +45,55 @@ __all__ = [
     "pass_pages",
     "plan",
     "save_paper_path",
+    "step_images",
     "top_page_when_held",
 ]
 
 
-def image_for(step_id: str, *, kind: str = "steps", fmt: str = "png", after: str = "") -> Path:
+def image_for(
+    step_id: str, *, kind: str = "steps", fmt: str = "png", after: str = "", first_on_top: bool = False
+) -> Path:
     """The picture for a planner step id (``move_calendar_flip`` -> ``images/steps/move-calendar-flip.png``).
 
     ``after`` is the id of the step just before (``move_calendar_flip``): the loading picture shows the sheet as that
     move left it, so ``load_upright_tray`` after ``move_calendar_flip`` prefers ``load-upright-tray-after-calendar-flip``.
+
+    ``first_on_top`` says pass 1 came out with page 1 on top of the held stack (``top_page_when_held == 1``, e.g. a
+    driver that reverses every job): the pictures that show a page number on the stack then use their ``-first``
+    variant; the others are the same either way.
+
+    >>> image_for('hold_readable').name, image_for('hold_readable', first_on_top=True).name
+    ('hold-readable.png', 'hold-readable-first.png')
+    >>> image_for('load_flat_tray', first_on_top=True).name
+    'load-flat-tray.png'
     """
+    stem = step_id.replace("_", "-")
+    candidates = []
     if after.startswith("move_"):
-        specific = IMAGES / kind / f"{step_id.replace('_', '-')}-after-{after[5:].replace('_', '-')}.{fmt}"
-        if specific.exists():
-            return specific
-    path = IMAGES / kind / f"{step_id.replace('_', '-')}.{fmt}"
-    if not path.exists():
-        raise PrinterkitError(f"no image for {step_id!r} in {kind}")
-    return path
+        candidates.append(f"{stem}-after-{after[5:].replace('_', '-')}")
+    candidates.append(stem)
+    for name in candidates:
+        for suffix in ("-first", "") if first_on_top else ("",):
+            path = IMAGES / kind / f"{name}{suffix}.{fmt}"
+            if path.exists():
+                return path
+    raise PrinterkitError(f"no image for {step_id!r} in {kind}")
+
+
+def step_images(steps, *, first_on_top: bool = False, fmt: str = "png") -> list[Path]:
+    """One picture per planner step, each chosen knowing the step before it and which page is on top.
+
+    >>> p = plan(ARCHETYPES['rear_feed_inkjet'], Document(5))
+    >>> [x.name for x in step_images(p.steps)][1:3]
+    ['hold-readable.png', 'move-calendar-flip.png']
+    >>> [x.name for x in step_images(p.steps, first_on_top=True)][1:3]
+    ['hold-readable-first.png', 'move-calendar-flip-first.png']
+    """
+    steps = list(steps)
+    return [
+        image_for(s, fmt=fmt, after=(steps[i - 1] if i else ""), first_on_top=first_on_top)
+        for i, s in enumerate(steps)
+    ]
 
 
 def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
@@ -161,12 +193,13 @@ def pass_files(
         with open(path, "wb") as f:
             w.write(f)
         files[label] = {"path": str(path), "pages": pages}
+    top = top_page_when_held(physical[0], paper_path)
     return {
         "plan": asdict(p),
         "driver_order": driver_order,
-        "top_page_when_held": top_page_when_held(physical[0], paper_path),
+        "top_page_when_held": top,
         "files": files,
-        "images": [str(image_for(s, after=(p.steps[i - 1] if i else ""))) for i, s in enumerate(p.steps)],
+        "images": [str(x) for x in step_images(p.steps, first_on_top=top == 1)],
     }
 
 

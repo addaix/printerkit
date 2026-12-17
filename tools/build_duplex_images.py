@@ -629,8 +629,9 @@ def s_print_odd(rev=False):
     )
 
 
-def s_hold_readable():
-    art = page(130, 30, 100, 140, "5", label_size=48)
+def s_hold_readable(first_on_top=False):
+    """``first_on_top``: pass 1 came out with page 1 on top (a driver that reverses every job, or face-down output)."""
+    art = page(130, 30, 100, 140, "1" if first_on_top else "5", label_size=48)
     art += f'<circle cx="180" cy="232" r="14" fill="none" stroke="{INK}" stroke-width="2"/><circle cx="175" cy="229" r="2" fill="{INK}"/><circle cx="185" cy="229" r="2" fill="{INK}"/>'
     art += arrow(180, 214, 180, 182, INK)
     return step(
@@ -639,15 +640,16 @@ def s_hold_readable():
             "Pick up the whole stack, printed side",
             "toward you, text right side up",
             "(turn it over first if it landed face-down).",
-        ],
+        ]
+        + (["Page 1 is on top."] if first_on_top else []),
         art,
     )
 
 
-def s_move(m):
-    art = pose(
-        180, 60, m, 100, 140, label="1" if m in ("book_flip", "calendar_flip") else "5"
-    )  # a flip reverses the pile: page 1 ends on top
+def s_move(m, first_on_top=False):
+    flip = m in ("book_flip", "calendar_flip")
+    # a flip reverses the pile: the page that was at the bottom ends on top
+    art = pose(180, 60, m, 100, 140, label="1" if flip != first_on_top else "5")
     title = {
         "keep": "Don’t flip it",
         "book_flip": "Flip it like a book page",
@@ -671,14 +673,15 @@ def s_move(m):
     return step(title, caps, art)
 
 
-def s_load_upright(move=None):
+def s_load_upright(move=None, first_on_top=False):
     """The sheet as the user sees it when loading: blank side toward them, the printed side faintly through the
-    paper exactly as the move left it (calendar flip: top bar at the bottom; book flip: mirrored left-right); the flip reversed the pile, so page 1 is on top."""
+    paper exactly as the move left it (calendar flip: top bar at the bottom; book flip: mirrored left-right); the flip reversed the pile, so page 1 is on top (the last front when ``first_on_top``)."""
     ghost = {"calendar_flip": "scale(1 -1)", "book_flip": "scale(-1 1)"}.get(move)
     if ghost is None:
         art = sheet(130, 20, 100, 140, BACK)
     else:
-        art = page(130, 20, 100, 140, "1", back=True, tf=ghost, label_size=48)  # the flip put page 1 on top
+        # the flip reversed the pile: page 1 is on top, unless page 1 was on top before the flip
+        art = page(130, 20, 100, 140, "5" if first_on_top else "1", back=True, tf=ghost, label_size=48)
         art += lines(240, 86, ["printed side,", "facing away"], 12, MUTED, 16)
     art += arrow(180, 168, 180, 206, BLUE, 3)
     art += f'<rect x="40" y="214" width="280" height="44" rx="8" fill="#fff" stroke="{INK}" stroke-width="1.6"/>'
@@ -769,6 +772,17 @@ STEP_FUNCS = {
 }
 
 
+# Steps whose picture shows which page is on top of the held stack: each also gets a ``-first`` variant, for a
+# pass 1 that came out with page 1 on top (``top_page_when_held == 1``); ``image_for(..., first_on_top=True)`` picks it.
+FIRST_ON_TOP_FUNCS = {
+    "hold_readable": lambda: s_hold_readable(True),
+    "move_keep": lambda: s_move("keep", True),
+    "move_book_flip": lambda: s_move("book_flip", True),
+    "move_calendar_flip": lambda: s_move("calendar_flip", True),
+    "move_spin_180": lambda: s_move("spin_180", True),
+}
+
+
 def recipe(title, subtitle, steps):
     n = len(steps)
     w, h = 40 + n * 380, 540
@@ -837,6 +851,9 @@ def main():
         save("steps/" + sid.replace("_", "-"), fn())
     for mv in ("calendar_flip", "book_flip"):  # the tray picture depends on how the sheet was just moved
         save(f"steps/load-upright-tray-after-{mv.replace('_', '-')}", s_load_upright(mv))
+        save(f"steps/load-upright-tray-after-{mv.replace('_', '-')}-first", s_load_upright(mv, True))
+    for sid, fn in FIRST_ON_TOP_FUNCS.items():
+        save("steps/" + sid.replace("_", "-") + "-first", fn())
     for key, (title, sub) in RECIPES.items():
         arche = ARCHETYPES[key.replace("-", "_")]
         p = plan(arche, Document(5))

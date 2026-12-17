@@ -248,6 +248,8 @@ All images exist as `.svg` (vector, editable) and `.png` (2× raster). They have
 | `remove_leftover_after` → `images/steps/remove-leftover-after` | odd *N* + normal pass 2 |
 | `check_result` → `images/steps/check-result` | verify the first sheet |
 
+The pictures that show a page number on the held stack (`hold-readable`, the four `move-*`, and `load-upright-tray-after-{calendar,book}-flip`) assume pass 1 came out with the last front on top. Each has a `-first` variant for a stack with page 1 on top (`top_page_when_held == 1`, e.g. a driver that reverses every job); `image_for(..., first_on_top=True)` and `step_images` pick it, and the CLI's `images` list already does.
+
 ### 10.4 Recipes (whole procedure, numbered strip)
 `images/recipes/recipe-{rear-feed-inkjet | cassette-laser-face-down | cassette-inkjet-face-up | manual-slot-laser-face-down}-{odd|even}-pages`. Use them when the printer matches an archetype and the user wants the overview. For other combinations, show the step images in sequence, or regenerate a strip with `tools/build_duplex_images.py` (`recipe(title, subtitle, plan.steps)`).
 
