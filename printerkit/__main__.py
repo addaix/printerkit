@@ -297,16 +297,17 @@ def cmd_duplex(a):
     order = a.driver_order if a.driver_order != "auto" else duplex.driver_output_order(p.get("queue", ""))
     if a.action == "plan":
         pl = planner.plan(path, planner.Document(a.pages, binding=a.binding), first_pass_reversed=order == "reverse")
+        top = duplex.top_page_when_held(duplex.pass_pages(a.pages, pl)[0], path)
         return {
             "driver_order": order,
-            "top_page_when_held": duplex.top_page_when_held(duplex.pass_pages(a.pages, pl)[0], path),
+            "top_page_when_held": top,
             "steps": list(pl.steps),
             "move": pl.move,
             "first_pass": pl.first_pass_order,
             "second_pass": pl.second_pass_order,
             "odd": pl.odd_page_handling,
             "images": [
-                str(duplex.image_for(s, after=(pl.steps[i - 1] if i else "")))
+                str(duplex.image_for(s, after=(pl.steps[i - 1] if i else ""), first_on_top=top == 1))
                 for i, s in enumerate(pl.steps)
                 if _exists(duplex, s)
             ],
