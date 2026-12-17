@@ -91,8 +91,7 @@ def step_images(steps, *, first_on_top: bool = False, fmt: str = "png") -> list[
     """
     steps = list(steps)
     return [
-        image_for(s, fmt=fmt, after=(steps[i - 1] if i else ""), first_on_top=first_on_top)
-        for i, s in enumerate(steps)
+        image_for(s, fmt=fmt, after=(steps[i - 1] if i else ""), first_on_top=first_on_top) for i, s in enumerate(steps)
     ]
 
 
