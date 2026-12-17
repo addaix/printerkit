@@ -3,9 +3,13 @@
 The planner (:mod:`.planner`) and the reference (``reference.md``) come from a standalone kit; this
 module adds what a tool needs around them:
 
-- :func:`pass_files` writes the two passes as explicit PDFs (odd fronts, even backs, in the planned
-  order), so no driver option (``page-set``, ``outputorder``) and no driver quirk decides the order,
-  and the guard counts exactly the sheets of each pass.
+- :func:`pass_files` writes the two passes as explicit PDFs (odd fronts, even backs), each in the order that makes
+  the sheets come out in the planned *physical* order on this queue (reversed when the queue prints every job last
+  page first), so no driver option (``page-set``, ``outputorder``) decides the order, and the guard counts
+  exactly the sheets of each pass. The plan picks the physical orders so the finished pile is collated.
+- :func:`paper_facts` reads what the print system knows about the paper path (the queue's page order, and on a
+  driverless queue whether output lands face up); :func:`resolve_paper_path` combines it with what was stored
+  for the printer and refuses to guess; :mod:`.calibrate` learns the rest from a two-sheet test.
 - :func:`image_for` maps a step id to its picture, for showing the user one step at a time; :func:`step_images`
   does it for a whole plan, picking the page-1-on-top variants when ``top_page_when_held`` is 1.
 - :func:`load_paper_path` / :func:`save_paper_path` remember a printer's paper path once the user
@@ -18,6 +22,8 @@ module adds what a tool needs around them:
 'move-calendar-flip.png'
 >>> pass_pages(5, p)
 ([1, 3, 5], [2, 4])
+>>> p.steps[-2:]
+('turn_pile_over', 'last_sheet_at_bottom')
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from pathlib import Path
 
 from ..util import PrinterkitError, data_dir
 from .planner import ARCHETYPES, Document, DuplexPlan, PaperPath, compose, plan
+from .simulate import run_plan
 
 HERE = Path(__file__).resolve().parent
 IMAGES = HERE / "images"
@@ -39,11 +46,15 @@ __all__ = [
     "PaperPath",
     "compose",
     "driver_output_order",
+    "finish_text",
     "image_for",
     "load_paper_path",
+    "paper_facts",
     "pass_files",
     "pass_pages",
     "plan",
+    "resolve_paper_path",
+    "run_plan",
     "save_paper_path",
     "step_images",
     "top_page_when_held",
@@ -110,14 +121,14 @@ def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
     return fronts, backs
 
 
-def driver_output_order(queue: str, *, ppd_dir: str = "/etc/cups/ppd") -> str:
-    """``"reverse"`` when the queue prints every job last page first, else ``"normal"``.
+def _ppd_text(queue: str, ppd_dir: str) -> str:
+    try:
+        return (Path(ppd_dir) / f"{queue}.ppd").read_text(errors="replace")
+    except OSError:
+        return ""
 
-    A face-up inkjet's driver often defaults to reverse order (the Canon G3020's PPD says
-    ``*DefaultOutputOrder: Reverse``), so a one-sided job comes out collated, page 1 on top. That
-    reverses both passes of a manual duplex too; :func:`pass_files` takes it into account. The
-    user's own ``lpoptions outputorder`` wins over the PPD default.
-    """
+
+def _lpoptions_order(queue: str) -> str | None:
     import re
     import subprocess
 
@@ -125,17 +136,163 @@ def driver_output_order(queue: str, *, ppd_dir: str = "/etc/cups/ppd") -> str:
         opts = subprocess.run(
             ["lpoptions", "-p", queue], capture_output=True, text=True, timeout=10, check=False
         ).stdout
-        m = re.search(r"\boutputorder=(\w+)", opts)
-        if m:
-            return "reverse" if m.group(1).lower() == "reverse" else "normal"
     except (OSError, subprocess.SubprocessError):
-        pass
-    ppd = Path(ppd_dir) / f"{queue}.ppd"
-    try:
-        m = re.search(r"^\*DefaultOutputOrder:\s*(\w+)", ppd.read_text(errors="replace"), re.MULTILINE)
-    except OSError:
-        return "normal"
-    return "reverse" if m and m.group(1).lower() == "reverse" else "normal"
+        return None
+    m = re.search(r"\boutputorder=(\w+)", opts)
+    return ("reverse" if m.group(1).lower() == "reverse" else "normal") if m else None
+
+
+def driver_output_order(queue: str, *, ppd_dir: str = "/etc/cups/ppd") -> str:
+    """``"reverse"`` when the queue prints every job last page first, else ``"normal"``.
+
+    A face-up inkjet's queue often defaults to reverse order (``*DefaultOutputOrder: Reverse`` in its PPD), so a
+    one-sided job comes out collated, page 1 on top. That reverses both passes of a manual duplex too;
+    :func:`pass_files` takes it into account. The user's own ``lpoptions outputorder`` wins over the PPD default.
+    """
+    return paper_facts(queue, ppd_dir=ppd_dir)["driver_order"]["value"]
+
+
+def paper_facts(queue: str, *, ppd_dir: str = "/etc/cups/ppd", ppd_text: str | None = None) -> dict:
+    """What the print system says about this queue's paper path, each fact with its source. Read-only (files and
+    ``lpoptions``; nothing is sent to the printer).
+
+    - ``driver_order``: ``normal``/``reverse``, from ``lpoptions`` then the PPD's ``*DefaultOutputOrder``.
+    - ``output_face_up``: on a driverless queue (AirPrint / IPP Everywhere), CUPS derives
+      ``*DefaultOutputOrder`` from the output tray the printer reports: ``Reverse`` when sheets stack last to
+      first, which is what face-up delivery does, so ``Reverse`` there is read as face-up output
+      (``confidence: "read"``). ``Normal`` is also what a printer that reports nothing gets, and a vendor PPD's
+      order is the vendor's choice, so those are only hints (``confidence: "hint"``). A ``*DefaultOutputBin``
+      named face-up/face-down is read as such. Missing when nothing says.
+
+    >>> ppd = '*NickName: "Example Inkjet-AirPrint"\\n*DefaultOutputOrder: Reverse\\n'
+    >>> f = paper_facts("q", ppd_dir="/nonexistent", ppd_text=ppd)
+    >>> f["output_face_up"]["value"], f["output_face_up"]["confidence"]
+    (True, 'read')
+    >>> paper_facts("q", ppd_dir="/nonexistent", ppd_text="*DefaultOutputOrder: Normal\\n")["output_face_up"]["confidence"]
+    'hint'
+    """
+    import re
+
+    text = _ppd_text(queue, ppd_dir) if ppd_text is None else ppd_text
+    facts = {}
+    ppd_order = None
+    m = re.search(r"^\*DefaultOutputOrder:\s*(\w+)", text, re.MULTILINE)
+    if m:
+        ppd_order = "reverse" if m.group(1).lower() == "reverse" else "normal"
+    user_order = _lpoptions_order(queue) if queue and ppd_text is None else None
+    if user_order:
+        facts["driver_order"] = {"value": user_order, "source": "lpoptions outputorder"}
+    elif ppd_order:
+        facts["driver_order"] = {"value": ppd_order, "source": "PPD *DefaultOutputOrder"}
+    else:
+        facts["driver_order"] = {"value": "normal", "source": "default (nothing says otherwise)"}
+
+    nick = re.search(r'^\*NickName:\s*"([^"]*)"', text, re.MULTILINE)
+    driverless = bool(nick and re.search(r"AirPrint|IPP Everywhere|driverless", nick.group(1), re.IGNORECASE))
+    bin_ = re.search(r"^\*DefaultOutputBin:\s*(\S+)", text, re.MULTILINE)
+    if bin_ and re.search(r"face-?up|faceup", bin_.group(1), re.IGNORECASE):
+        facts["output_face_up"] = {
+            "value": True,
+            "source": f"PPD *DefaultOutputBin {bin_.group(1)}",
+            "confidence": "read",
+        }
+    elif bin_ and re.search(r"face-?down|facedown", bin_.group(1), re.IGNORECASE):
+        facts["output_face_up"] = {
+            "value": False,
+            "source": f"PPD *DefaultOutputBin {bin_.group(1)}",
+            "confidence": "read",
+        }
+    elif ppd_order:
+        facts["output_face_up"] = {
+            "value": ppd_order == "reverse",
+            "source": "PPD *DefaultOutputOrder "
+            + (
+                "(driverless queue: derived from the printer's own output-tray report)"
+                if driverless
+                else "(vendor PPD)"
+            ),
+            "confidence": "read" if driverless and ppd_order == "reverse" else "hint",
+        }
+    return facts
+
+
+def resolve_paper_path(
+    printer: str,
+    *,
+    stated: str | None = None,
+    registered: str | None = None,
+    queue: str = "",
+    facts: dict | None = None,
+    env=None,
+) -> tuple[PaperPath, str, list]:
+    """The paper path to plan with, its source, and notes; refuses to guess.
+
+    In order: ``stated`` (an archetype named for this job), the calibrated profile (:func:`load_paper_path`, from
+    the two-sheet test), ``registered`` (the archetype in the printer's registry entry). A paper path the print
+    system contradicts (the output face, when read rather than hinted) is refused. Nothing known: raise, pointing
+    at the two-sheet calibration.
+
+    >>> import tempfile
+    >>> env = {"PRINTERKIT_DATA_DIR": tempfile.mkdtemp()}
+    >>> resolve_paper_path("x", env=env)
+    Traceback (most recent call last):
+    ...
+    printerkit.util.PrinterkitError: printerkit does not know how 'x' feeds and turns the paper, and will not guess: run the two-sheet test (`printerkit duplex calibrate --printer NAME`), or name the archetype (`printerkit printers set NAME paper_path ARCHETYPE`)
+    >>> _ = save_paper_path("x", ARCHETYPES["rear_feed_inkjet"], source="user_test", env=env)
+    >>> resolve_paper_path("x", env=env)[1]
+    'user_test'
+    """
+    facts = facts if facts is not None else (paper_facts(queue) if queue else {})
+    calibrated, cal_source = load_paper_path(printer, env=env)
+    notes = []
+    for name in (stated, registered):
+        if name and name not in ARCHETYPES:
+            raise PrinterkitError(f"unknown paper path {name!r}; known: {', '.join(ARCHETYPES)}")
+    if stated:
+        path, source = ARCHETYPES[stated], f"archetype {stated}"
+    elif calibrated is not None:
+        path, source = calibrated, cal_source or "profile"
+    elif registered:
+        path, source = ARCHETYPES[registered], f"archetype {registered}"
+    else:
+        known = facts.get("output_face_up")
+        verb = "says" if known and known.get("confidence") == "read" else "suggests"
+        said = f" (the print system {verb} output lands face {'up' if known['value'] else 'down'})" if known else ""
+        raise PrinterkitError(
+            f"printerkit does not know how {printer!r} feeds and turns the paper{said}, and will not guess: run the "
+            "two-sheet test (`printerkit duplex calibrate --printer NAME`), or name the archetype "
+            "(`printerkit printers set NAME paper_path ARCHETYPE`)"
+        )
+    if source.startswith("archetype") and calibrated is None:
+        notes.append(
+            "Typical values for this kind of printer, not tested on it: `printerkit duplex calibrate` checks them."
+        )
+    face = facts.get("output_face_up")
+    if face and face.get("confidence") == "read" and face["value"] != path.output_face_up:
+        raise PrinterkitError(
+            f"the paper path ({source}) says output lands face {'up' if path.output_face_up else 'down'}, but "
+            f"{face['source']} says face {'up' if face['value'] else 'down'}: run `printerkit duplex calibrate`"
+        )
+    return path, source, notes
+
+
+def finish_text(p: DuplexPlan, n_pages: int) -> str:
+    """What the user does with the finished pile, in one or two sentences (quote it as the last step).
+
+    >>> finish_text(plan(ARCHETYPES['rear_feed_inkjet'], Document(10)), 10)
+    'Turn the whole pile over once, as one block: page 1 is then on top and every page is in order.'
+    >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5)), 5)
+    'The pile is in order as it comes out, page 1 on top. Then put the sheet with page 5 (nothing on its back) under the pile, printed side up.'
+    """
+    if not p.collated:
+        return "The pile will not be in reading order: put the sheets in order by hand (or re-plan without forcing the first-pass order)."
+    if p.turn_pile_over:
+        text = "Turn the whole pile over once, as one block: page 1 is then on top and every page is in order."
+    else:
+        text = "The pile is in order as it comes out, page 1 on top."
+    if n_pages % 2:
+        text += f" Then put the sheet with page {n_pages} (nothing on its back) under the pile, printed side up."
+    return text
 
 
 def top_page_when_held(fronts_physical: list[int], paper_path: PaperPath) -> int | None:
@@ -151,14 +308,19 @@ def pass_files(
     *,
     paper_path: PaperPath,
     binding: str = "long",
-    first_pass_reversed: bool = False,
+    first_pass_reversed: bool | None = None,
     driver_order: str = "normal",
 ) -> dict:
     """Write ``<stem>-pass1.pdf`` and ``<stem>-pass2.pdf`` for a manual duplex job, plus the plan.
 
-    ``driver_order="reverse"`` (see :func:`driver_output_order`) means the queue prints each file last page first:
-    the plan is made for the order the sheets physically come out, and each file is written so the driver's
-    reversal yields that order. The printer's own default stays as it is.
+    The plan fixes the *physical* order of each pass (the order the sheets come out), chosen so the backs land
+    right and the finished pile is collated. ``driver_order="reverse"`` (see :func:`driver_output_order`) means the
+    queue prints each file last page first, so each file is written reversed and the queue turns it back into
+    the physical order. The printer's own default stays as it is. ``first_pass_reversed`` forces the physical
+    order of pass 1 (``None``: the collating one).
+
+    A rear-tray inkjet with face-up output on a queue that prints last page first: pass 1 comes out 1, 3, 5...
+    (page 9 on top), pass 2 comes out 2, 4, 6..., and the finished pile, turned over once, reads 1 to 10.
 
     >>> import tempfile, pypdf
     >>> d = tempfile.mkdtemp(); w = pypdf.PdfWriter()
@@ -166,10 +328,12 @@ def pass_files(
     >>> _ = w.write(d + "/doc.pdf")
     >>> r = pass_files(d + "/doc.pdf", d, paper_path=ARCHETYPES['rear_feed_inkjet'], driver_order="reverse")
     >>> r["files"]["pass1"]["pages"], r["files"]["pass2"]["pages"], r["top_page_when_held"]
-    ([1, 3, 5, 7, 9], [2, 4, 6, 8, 10], 1)
+    ([9, 7, 5, 3, 1], [10, 8, 6, 4, 2], 9)
+    >>> r["physical"], r["plan"]["turn_pile_over"]
+    ({'pass1': [1, 3, 5, 7, 9], 'pass2': [2, 4, 6, 8, 10]}, True)
     >>> r = pass_files(d + "/doc.pdf", d, paper_path=ARCHETYPES['rear_feed_inkjet'])
-    >>> r["files"]["pass2"]["pages"], r["top_page_when_held"]
-    ([2, 4, 6, 8, 10], 9)
+    >>> r["files"]["pass1"]["pages"], r["files"]["pass2"]["pages"], r["top_page_when_held"]
+    ([1, 3, 5, 7, 9], [2, 4, 6, 8, 10], 9)
     """
     try:
         from pypdf import PdfReader, PdfWriter
@@ -178,7 +342,7 @@ def pass_files(
     reader = PdfReader(str(pdf))
     n = len(reader.pages)
     driver_reverses = driver_order == "reverse"
-    p = plan(paper_path, Document(n, binding=binding), first_pass_reversed=first_pass_reversed != driver_reverses)
+    p = plan(paper_path, Document(n, binding=binding), first_pass_reversed=first_pass_reversed)
     physical = pass_pages(n, p)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -196,7 +360,9 @@ def pass_files(
     return {
         "plan": asdict(p),
         "driver_order": driver_order,
+        "physical": {"pass1": physical[0], "pass2": physical[1]},
         "top_page_when_held": top,
+        "finish": finish_text(p, n),
         "files": files,
         "images": [str(x) for x in step_images(p.steps, first_on_top=top == 1)],
     }

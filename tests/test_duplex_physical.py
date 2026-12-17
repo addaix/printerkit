@@ -1,0 +1,136 @@
+"""Manual duplex, end to end on (modelled) paper: the backs land right AND the finished pile reads 1..N.
+
+The planner counts reversals; :mod:`printerkit.duplex.simulate` instead moves sheets through the tray, the printer,
+the output pile and the user's hands. These tests run every plan through that model, for every paper path (the
+archetypes and all 32 combinations of tray, print side, output face, feed order and leading edge), both queue
+page orders, odd and even page counts and both bindings, and also feed the *files* :func:`pass_files` writes
+through a queue that reverses every job.
+"""
+
+from itertools import product
+
+import pypdf
+import pytest
+
+from printerkit.duplex import ARCHETYPES, Document, PaperPath, finish_text, pass_files, plan
+from printerkit.duplex.calibrate import calibration_files, solve
+from printerkit.duplex.simulate import calibration_outcome, run_plan
+
+ALL_PATHS = [PaperPath(t, a, b, c, lead) for t, a, b, c, lead in product(("upright", "flat"), *[(True, False)] * 4)]
+PAGE_COUNTS = [2, 3, 4, 5, 6, 7, 10, 11]
+
+
+def _check(pp, n, binding, p):
+    r = run_plan(pp, p, n, binding=binding)
+    assert r.backs_ok, r.problems
+    assert not r.problems, r.problems
+    assert r.reading == list(range(1, n + 1)), (pp, n, binding, p.steps, r.reading)
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("n", PAGE_COUNTS)
+@pytest.mark.parametrize("binding", ["long", "short"])
+def test_archetype_plans_collate(name, n, binding):
+    pp = ARCHETYPES[name]
+    p = plan(pp, Document(n, binding=binding))
+    assert p.collated
+    assert p.turn_pile_over == pp.output_face_up
+    assert ("turn_pile_over" in p.steps) == pp.output_face_up
+    assert ("last_sheet_at_bottom" in p.steps) == (n % 2 == 1)
+    _check(pp, n, binding, p)
+
+
+@pytest.mark.parametrize("pp", ALL_PATHS, ids=str)
+def test_every_paper_path_collates(pp):
+    for n, binding in product(PAGE_COUNTS, ("long", "short")):
+        _check(pp, n, binding, plan(pp, Document(n, binding=binding)))
+
+
+def _blank_pdf(path, n):
+    w = pypdf.PdfWriter()
+    for _ in range(n):
+        w.add_blank_page(100, 100)
+    with open(path, "wb") as f:
+        w.write(f)
+    return path
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("driver_order", ["normal", "reverse"])
+@pytest.mark.parametrize("n", [5, 6])
+def test_pass_files_through_the_queue_collate(name, driver_order, n, tmp_path):
+    """What the queue prints (the file, reversed if the queue reverses every job) is the plan's physical order."""
+    pp = ARCHETYPES[name]
+    r = pass_files(_blank_pdf(tmp_path / "doc.pdf", n), tmp_path, paper_path=pp, driver_order=driver_order)
+    for label in ("pass1", "pass2"):
+        sent = r["files"][label]["pages"]
+        printed = sent[::-1] if driver_order == "reverse" else sent
+        assert printed == r["physical"][label]
+    p = plan(pp, Document(n))
+    _check(pp, n, "long", p)
+    assert r["plan"]["first_pass_order"] == p.first_pass_order
+
+
+def test_rear_inkjet_on_a_reversing_queue(tmp_path):
+    """The case that came out uncollated: rear tray, face-up output, a queue that prints last page first."""
+    pp = ARCHETYPES["rear_feed_inkjet"]
+    r = pass_files(_blank_pdf(tmp_path / "doc.pdf", 10), tmp_path, paper_path=pp, driver_order="reverse")
+    assert r["files"]["pass1"]["pages"] == [9, 7, 5, 3, 1]
+    assert r["files"]["pass2"]["pages"] == [10, 8, 6, 4, 2]
+    assert r["physical"] == {"pass1": [1, 3, 5, 7, 9], "pass2": [2, 4, 6, 8, 10]}
+    assert r["top_page_when_held"] == 9
+    assert r["plan"]["move"] == "calendar_flip" and r["plan"]["turn_pile_over"]
+    assert "Turn the whole pile over" in r["finish"]
+
+
+def test_the_old_choice_was_uncollated():
+    """Pass 1 printed last page first on this printer: backs right, but every sheet shows its back first."""
+    pp = ARCHETYPES["rear_feed_inkjet"]
+    p = plan(pp, Document(10), first_pass_reversed=True)
+    r = run_plan(pp, p, 10)
+    assert r.backs_ok and not p.collated
+    assert r.reading[:4] == [2, 1, 4, 3]
+    assert "not be in reading order" in finish_text(p, 10)
+
+
+@pytest.mark.parametrize("pp", ALL_PATHS, ids=str)
+@pytest.mark.parametrize("forced", [True, False])
+def test_forced_first_pass_still_gets_the_backs_right(pp, forced):
+    for n in (4, 5):
+        p = plan(pp, Document(n), first_pass_reversed=forced)
+        r = run_plan(pp, p, n)
+        assert r.backs_ok, r.problems
+        assert p.collated == (r.reading == list(range(1, n + 1)))
+
+
+# ------------------------------------------------------------------ calibration
+
+
+@pytest.mark.parametrize("tray", ["upright", "flat"])
+@pytest.mark.parametrize("face_up", [True, False])
+def test_calibration_tells_every_paper_path_apart(tray, face_up):
+    seen = {}
+    for pp in ALL_PATHS:
+        if pp.tray != tray or pp.output_face_up != face_up:
+            continue
+        o = calibration_outcome(pp)
+        assert o["top"] == 3
+        key = (o["other"], o["side"], o["upside_down"])
+        assert key not in seen, (pp, seen[key])
+        seen[key] = pp
+        assert solve(tray, face_up, other=o["other"], side=o["side"], upside_down=o["upside_down"], top=3) == pp
+    assert len(seen) == 8
+
+
+def test_calibration_refuses_a_misread_queue_order():
+    from printerkit.util import PrinterkitError
+
+    with pytest.raises(PrinterkitError, match="page order"):
+        solve("upright", True, other=4, side="same", upside_down=True, top=1)
+
+
+def test_calibration_files_are_two_pages_each(tmp_path):
+    r = calibration_files(tmp_path, driver_order="normal")
+    for label, pages in (("pass1", [1, 3]), ("pass2", [2, 4])):
+        assert r[label]["pages"] == pages
+        assert len(pypdf.PdfReader(r[label]["path"]).pages) == 2

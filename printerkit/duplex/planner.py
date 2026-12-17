@@ -12,32 +12,43 @@ The model (see ``manual-duplex-reference.md`` for the full explanation):
   {keep, book flip, calendar flip, spin 180}.
 * We normalise the printed stack to a *reading pose* (printed side toward the
   user, text upright), then apply exactly one of the 4 moves, then load.
+* The plan also makes the *finished* pile collated: in reading order once picked
+  up, after at most one whole-pile turn. That fixes the physical order of pass 2
+  (normal for face-up output, reverse for face-down: see :func:`collating_first_pass`),
+  and so the physical order of pass 1, which is the free choice.
 
 >>> g3020 = PaperPath(tray='upright', prints_side_facing_up=True, output_face_up=True)
 >>> p = plan(g3020, Document(n_pages=5))
->>> p.move, p.second_pass_order, p.odd_page_handling
-('calendar_flip', 'normal', 'remove_leftover_after')
+>>> p.move, p.first_pass_order, p.second_pass_order, p.odd_page_handling, p.turn_pile_over
+('calendar_flip', 'normal', 'normal', 'remove_leftover_after', True)
 >>> p.steps  # doctest: +NORMALIZE_WHITESPACE
 ('print_odd_normal', 'hold_readable', 'move_calendar_flip', 'load_upright_tray',
- 'print_even_normal', 'remove_leftover_after', 'check_result')
+ 'print_even_normal', 'remove_leftover_after', 'check_result', 'turn_pile_over',
+ 'last_sheet_at_bottom')
 
-A typical laser: front cassette (prints the side facing down), face-down output:
+A typical laser: front cassette (prints the side facing down), face-down output.
+The pile comes out collated with both passes printed last page first:
 
 >>> laser = PaperPath(tray='flat', prints_side_facing_up=False, output_face_up=False)
 >>> p = plan(laser, Document(n_pages=4))
->>> p.move, p.second_pass_order, p.odd_page_handling
-('keep', 'normal', None)
+>>> p.move, p.first_pass_order, p.second_pass_order, p.odd_page_handling, p.turn_pile_over
+('keep', 'reverse', 'reverse', None, False)
 
-A front-cassette inkjet with face-up output needs the second pass reversed,
-unless the first pass is reversed instead (Epson's front-feed recipe):
+Forcing the first-pass order still gives backs on the right sheets, but the plan says
+the finished pile will not be collated:
+
+>>> p = plan(laser, Document(n_pages=4), first_pass_reversed=False)
+>>> p.second_pass_order, p.collated
+('normal', False)
+
+A front-cassette inkjet with face-up output reverses the first pass (Epson's front-feed
+recipe), so that the second runs in normal order:
 
 >>> inkjet_u = PaperPath(tray='flat', prints_side_facing_up=False, output_face_up=True)
->>> plan(inkjet_u, Document(7)).second_pass_order
-'reverse'
->>> plan(inkjet_u, Document(7)).odd_page_handling
+>>> plan(inkjet_u, Document(7)).first_pass_order, plan(inkjet_u, Document(7)).second_pass_order
+('reverse', 'normal')
+>>> plan(inkjet_u, Document(7), first_pass_reversed=False).odd_page_handling
 'set_aside_last_sheet_before'
->>> plan(inkjet_u, Document(7), first_pass_reversed=True).second_pass_order
-'normal'
 
 Short-edge binding swaps book flip <-> calendar flip (and keep <-> spin):
 
@@ -124,6 +135,13 @@ class Document:
 
 @dataclass(frozen=True)
 class DuplexPlan:
+    """The procedure. Orders are *physical*: the order the sheets come out of the printer.
+
+    ``collated``: the finished pile is in reading order (after ``turn_pile_over``, if set).
+    ``turn_pile_over``: face-up output leaves the last sheet on top, its back up; turning the whole pile over
+    once puts page 1 on top.
+    """
+
     move: Move
     first_pass_order: Order
     second_pass_order: Order
@@ -131,12 +149,49 @@ class DuplexPlan:
     steps: tuple[str, ...]
     reversal_count: int = field(default=0)
     notes: tuple[str, ...] = ()
+    collated: bool = True
+    turn_pile_over: bool = False
 
 
-def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool = False) -> DuplexPlan:
-    """Compute the manual duplex procedure. See module docstring for examples."""
+def collated_second_pass(printer: PaperPath) -> Order:
+    """The physical order of pass 2 that leaves the finished pile collated.
+
+    Pass 2 prints the backs, and every sheet lands on top of the output pile. Face-up output: the backs face up, so
+    sheet 1 must be printed first (bottom of the pile); turning the pile over then reads 1, 2, 3...
+    Face-down output: the fronts face up, so sheet 1 must be printed last (top of the pile), and the pile reads
+    1, 2, 3... as it is.
+
+    >>> collated_second_pass(ARCHETYPES['rear_feed_inkjet']), collated_second_pass(ARCHETYPES['cassette_laser_face_down'])
+    ('normal', 'reverse')
+    """
+    return "normal" if printer.output_face_up else "reverse"
+
+
+def collating_first_pass(printer: PaperPath) -> bool:
+    """Whether pass 1 must be printed last page first for the finished pile to be collated.
+
+    Reversing pass 1 flips the parity of the reversal count, so exactly one first-pass order gives the second-pass
+    order :func:`collated_second_pass` asks for.
+
+    >>> {k: collating_first_pass(v) for k, v in ARCHETYPES.items()}  # doctest: +NORMALIZE_WHITESPACE
+    {'rear_feed_inkjet': False, 'cassette_laser_face_down': True, 'cassette_inkjet_face_up': True,
+     'manual_slot_laser_face_down': False}
+    """
+    want = collated_second_pass(printer)
+    return plan(printer, Document(2), first_pass_reversed=False).second_pass_order != want
+
+
+def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None = None) -> DuplexPlan:
+    """Compute the manual duplex procedure. See module docstring for examples.
+
+    ``first_pass_reversed``: the physical order of pass 1. ``None`` (default) chooses the one that leaves the
+    finished pile collated (:func:`collating_first_pass`); ``True``/``False`` force it (the backs still land
+    right, and ``collated`` says whether the pile reads in order).
+    """
     if doc.n_pages < 2:
         raise ValueError("Manual duplex needs at least 2 pages.")
+    if first_pass_reversed is None:
+        first_pass_reversed = collating_first_pass(printer)
 
     # --- Move (face x edge), from the reading pose ------------------------
     # Reading pose: printed side toward the user, text upright.
@@ -184,8 +239,19 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool = False
     if odd_handling == "remove_leftover_after":
         steps.append("remove_leftover_after")
     steps.append("check_result")
+    collated = second == collated_second_pass(printer)
+    turn = collated and printer.output_face_up
+    if turn:
+        steps.append("turn_pile_over")
+    if collated and odd:
+        steps.append("last_sheet_at_bottom")
 
     notes = []
+    if not collated:
+        notes.append(
+            "The backs land right, but the finished pile will not be in reading order: "
+            f"print pass 1 in {'normal' if first_pass_reversed else 'reverse'} order for a collated pile."
+        )
     if doc.binding == "short":
         notes.append("Short-edge binding: the back is printed head-to-tail (notepad style).")
     if not printer.page_top_leads:
@@ -199,6 +265,8 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool = False
         steps=tuple(steps),
         reversal_count=reversals,
         notes=tuple(notes),
+        collated=collated,
+        turn_pile_over=turn,
     )
 
 
@@ -217,4 +285,7 @@ if __name__ == "__main__":
     print(doctest.testmod())
     for name, pp in ARCHETYPES.items():
         p = plan(pp, Document(5))
-        print(f"{name:30s} move={p.move:14s} 2nd={p.second_pass_order:8s} odd={p.odd_page_handling}")
+        print(
+            f"{name:30s} move={p.move:14s} 1st={p.first_pass_order:8s} 2nd={p.second_pass_order:8s} "
+            f"odd={p.odd_page_handling} turn_pile_over={p.turn_pile_over}"
+        )
