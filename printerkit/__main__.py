@@ -205,6 +205,9 @@ def cmd_print(a):
         return {"would_send": " ".join(lp_command_for(job)), "summary": summary, "fp": job["fp"]}
     permit = engine.authorize(job)
     if job["_rules"]["offline"]["policy"] == "wait" and not printer_answers(job["queue"]):
+        from .guard import state
+
+        state.restore_grant(permit)  # the yes was not used: it still counts on the retry
         raise engine.Refused("printer_not_ready", engine.sentence("printer_not_ready", job), engine.EXIT_NOT_READY)
     res = submit(job, permit=permit)
     return f"sent: {summary}, job {res['job']}"
@@ -214,8 +217,10 @@ def cmd_offer(a):
     from .guard import engine, state
 
     job = engine.job_spec(a)
-    pend = state.save_pending(a.session or "terminal", {"kind": "offer", "fp": job["fp"], "label": job["file"]})
-    state.record("offered", session=a.session or "terminal", file=job["file"])
+    # the guard looks offers up by the harness's session id; --session is only a label when a hook has named one
+    session = state.hook_session() or a.session or "terminal"
+    pend = state.save_pending(session, {"kind": "offer", "fp": job["fp"], "label": job["file"], "label_session": a.session})
+    state.record("offered", session=session, file=job["file"])
     return engine.sentence("not_asked", job) + f"  [{pend['id']}]"
 
 
