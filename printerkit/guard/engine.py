@@ -558,10 +558,12 @@ def _change_words(change: dict) -> str:
 def _apply_rule_change(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
     entry = _apply_rule_change_now(change, because=because, how=how, printer=printer, env=env)
     state.close_pending_where(  # a rule change made by another route must not leave its question open
-        lambda it: it.get("kind") == "rule"
-        and (it.get("change") or {}).get("key") == change["key"]
-        and str((it.get("change") or {}).get("value")) == str(change["value"])
-        and ((it.get("change") or {}).get("printer") or None) == (printer or None),
+        lambda it: (
+            it.get("kind") == "rule"
+            and (it.get("change") or {}).get("key") == change["key"]
+            and str((it.get("change") or {}).get("value")) == str(change["value"])
+            and ((it.get("change") or {}).get("printer") or None) == (printer or None)
+        ),
         env,
     )
     return entry

@@ -219,7 +219,9 @@ def cmd_offer(a):
     job = engine.job_spec(a)
     # the guard looks offers up by the harness's session id; --session is only a label when a hook has named one
     session = state.hook_session() or a.session or "terminal"
-    pend = state.save_pending(session, {"kind": "offer", "fp": job["fp"], "label": job["file"], "label_session": a.session})
+    pend = state.save_pending(
+        session, {"kind": "offer", "fp": job["fp"], "label": job["file"], "label_session": a.session}
+    )
     state.record("offered", session=session, file=job["file"])
     return engine.sentence("not_asked", job) + f"  [{pend['id']}]"
 
