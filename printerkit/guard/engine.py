@@ -363,9 +363,19 @@ def _recent(session: str, rules: dict, env=None) -> tuple[list, str]:
     return [base_name(n) for n in names if n], mid
 
 
+def _made_since(path, turn: dict) -> bool:
+    """True when ``path`` was written after the user's latest message (the session made it for that request)."""
+    try:
+        return bool(path) and bool(turn.get("time")) and os.path.getmtime(path) >= turn["time"]
+    except OSError:
+        return False
+
+
 def _ctx(job: dict, session: str, turn: dict, rules: dict, env=None) -> Ctx:
     pend = state.pending(session, env)
     candidates, mid_run = _recent(session, rules, env)
+    if _made_since(job.get("path"), turn):
+        candidates = candidates + [job["file"]]  # a file made after the request is a candidate (page cap applies)
     window = rules["dedupe"]["window_s"]
     return Ctx(
         origin=turn.get("origin", "unknown"),
@@ -452,6 +462,8 @@ def hook_prompt(payload: dict, env=None) -> dict | None:
     prompt = payload.get("prompt") or ""
     origin = origin_of(prompt)
     rules = rules_mod.load(env)
+    if origin == "system" and state.turn(session, env).get("origin") == "human":
+        return None  # a task or scheduled notice is not the user: judge by their latest own message
     turn = state.save_turn(session, {"words": prompt[:4000], "origin": origin, "lang": lang_of(prompt)}, env)
     if origin != "human":
         return None
@@ -544,6 +556,18 @@ def _change_words(change: dict) -> str:
 
 
 def _apply_rule_change(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
+    entry = _apply_rule_change_now(change, because=because, how=how, printer=printer, env=env)
+    state.close_pending_where(  # a rule change made by another route must not leave its question open
+        lambda it: it.get("kind") == "rule"
+        and (it.get("change") or {}).get("key") == change["key"]
+        and str((it.get("change") or {}).get("value")) == str(change["value"])
+        and ((it.get("change") or {}).get("printer") or None) == (printer or None),
+        env,
+    )
+    return entry
+
+
+def _apply_rule_change_now(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
     from .. import printers
 
     rules = rules_mod.load(env)
@@ -763,6 +787,8 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
             )
     for words in cmds:
         argv = _printerkit_argv(words)
+        if argv and argv[0] == "offer":
+            state.note_hook_session(session, env)  # `printerkit offer` files its offer under this session id
         if not argv or argv[0] not in GUARDED_SUBCOMMANDS:
             continue
         sub = argv[0]

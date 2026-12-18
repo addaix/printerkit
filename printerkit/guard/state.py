@@ -96,6 +96,34 @@ def close_pending(session: str, env=None):
         p.unlink()
 
 
+def close_pending_where(match, env=None) -> list:
+    """Close every pending item for which ``match(item)`` is true; the ids closed."""
+    closed = []
+    for f in _dir("pending", env).glob("*.json"):
+        item = _read(f) or {}
+        if item and match(item):
+            f.unlink(missing_ok=True)
+            closed.append(item.get("id"))
+    return closed
+
+
+def note_hook_session(session: str, env=None):
+    """Remember the session id a hook just saw, so a CLI call from that session can file under it."""
+    _write(_dir("turns", env) / "_hook_session.json", {"session": session, "time": time.time()})
+
+
+def hook_session(*, max_age_s: float = 60, env=None) -> str:
+    """The session id the last hook saw within ``max_age_s`` seconds, or ``""``."""
+    rec = _read(_dir("turns", env) / "_hook_session.json") or {}
+    return rec.get("session", "") if time.time() - rec.get("time", 0) <= max_age_s else ""
+
+
+def restore_grant(permit: dict, env=None):
+    """Put back a grant that a send consumed but did not use (the printer check stopped it)."""
+    if permit.get("fp") and permit.get("expires", 0) > time.time():
+        _write(_dir("grants", env) / f"{permit['fp']}.json", permit)
+
+
 # ------------------------------------------------------------------ grants
 
 

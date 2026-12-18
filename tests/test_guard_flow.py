@@ -318,3 +318,64 @@ def test_the_inference_can_be_switched_off(env):
     state.record("named", session="s1", files=["a.pdf"])
     prompt("print these")
     assert "Just to be sure which one" in json.dumps(bash(f"printerkit print {a}"))
+
+
+# ---- issue 14: one clear request must print on the first message, without loosening any limit
+
+
+def test_request_then_made_pdf_prints_once(env):
+    prompt("format this nicely as a PDF, then print")
+    f = pdf(env["tmp"] / "nice.pdf", 3)  # the agent writes the PDF after the request
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+def test_system_notice_does_not_replace_the_users_message(env):
+    prompt("format this as a PDF, then print it")
+    prompt("<task-notification>a subagent finished</task-notification>")
+    f = pdf(env["tmp"] / "nice.pdf", 3)
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+
+
+def test_offer_session_label_is_not_the_lookup_key(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("write the report")
+    bash(f"printerkit offer {f} --session my-label")  # the hook sees the real session id
+    cli("offer", f, "--session", "my-label")
+    prompt("Print")
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+def test_long_yes_confirms(env):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf")
+    bash(f"printerkit print {f}")
+    prompt("Yes. Please make it easier to print it next time and go ahead with this one, thanks a lot")
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+
+
+def test_rules_set_closes_its_pending_entry(env):
+    prompt("hello")
+    out = bash("printerkit rules set confirm.max_reply_words 40")
+    assert decision(out) == "deny" and [p for p in cli_pending() if p.get("kind") == "rule"]
+    state.mint_grant(cli_pending()[0]["fp"], by="terminal", ttl_s=60)  # applied by another route, not by a reply
+    assert cli("rules", "set", "confirm.max_reply_words", "40") == 0
+    assert not [p for p in cli_pending() if p.get("kind") == "rule"]
+
+
+def cli_pending():
+    from printerkit.__main__ import cmd_pending
+
+    return cmd_pending(None)
+
+
+def test_confirmation_survives_a_sleeping_printer(env, monkeypatch):
+    f = pdf(env["tmp"] / "thesis.pdf", 48)
+    prompt("print thesis.pdf")
+    bash(f"printerkit print {f}")
+    prompt("yes")
+    monkeypatch.setattr(printing, "printer_answers", lambda q: False)
+    assert cli("print", f) != 0 and not env["sent"]
+    monkeypatch.setattr(printing, "printer_answers", lambda q: True)
+    assert cli("print", f) == 0 and len(env["sent"]) == 1

@@ -498,8 +498,8 @@ def classify_reply(prompt, *, max_words=12, max_words_go_on=30):
     """A reply to the one pending question: yes / yes_always / no / unclear / other (+ frustrated)."""
     text = own_words(prompt).strip()
     go_on = bool(_GO_ON.search(text))
-    if len(text.split()) > (max_words_go_on if go_on else max_words):
-        return "other", False
+    if len(text.split()) > (max_words_go_on if go_on else max_words) and not _YES.search(text):
+        return "other", False  # a long reply counts only when it starts with a yes / print / go ahead
     yes, no, always = bool(_YES.search(text)) or go_on, bool(_NO.search(text)), bool(_ALWAYS.search(text))
     if re.match(r"^\W*(?:always|toujours)\b", text):
         yes = True
