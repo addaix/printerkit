@@ -23,6 +23,7 @@ import http.client
 import re
 import ssl
 import struct
+import threading
 import time
 import urllib.request
 from collections.abc import Callable, Iterable
@@ -192,7 +193,8 @@ def http_url(uri: str) -> str:
     if not m:
         raise PrinterkitError(f"not an ipp:// or ipps:// URI: {uri}")
     scheme = "https" if m.group(1) == "ipps" else "http"
-    return f"{scheme}://{m.group(2)}:{m.group(3) or IPP_PORT}{m.group(4) or '/'}"
+    host = m.group(2).replace("%25", "%") if m.group(2).startswith("[") else m.group(2)  # an IPv6 zone
+    return f"{scheme}://{host}:{m.group(3) or IPP_PORT}{m.group(4) or '/'}"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -230,8 +232,25 @@ def http_post(url: str, body: bytes, timeout: float) -> bytes:
 def get_printer_attributes(
     uri: str, *, requested: Iterable[str] = OUTPUT_ATTRIBUTES, timeout: float = TIMEOUT, post: Post = http_post
 ) -> dict[str, Any]:
-    """What the printer at ``uri`` reports about ``requested`` (``post`` is the transport seam)."""
-    return parse_response(post(http_url(uri), encode_request(uri, requested=tuple(requested)), timeout))
+    """What the printer at ``uri`` reports about ``requested`` (``post`` is the transport seam).
+    The whole exchange, connecting and headers included, gets ``timeout`` seconds."""
+    url, body = http_url(uri), encode_request(uri, requested=tuple(requested))
+    done: dict[str, Any] = {}
+
+    def exchange():
+        try:
+            done["data"] = post(url, body, timeout)
+        except BaseException as error:  # noqa: BLE001 - handed to the caller's thread
+            done["error"] = error
+
+    worker = threading.Thread(target=exchange, daemon=True)
+    worker.start()
+    worker.join(timeout + 0.5)
+    if worker.is_alive():
+        raise PrinterkitError(f"no IPP answer from {url} within {timeout:g} s")
+    if "error" in done:
+        raise done["error"]
+    return parse_response(done["data"])
 
 
 def _trays(attrs: dict) -> list[dict[str, str]]:

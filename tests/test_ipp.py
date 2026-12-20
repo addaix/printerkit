@@ -136,7 +136,7 @@ def test_no_function_of_the_client_takes_an_operation():
         "printerkit duplex calibrate --printer office",
         "printerkit duplex plan /x.pdf --printer office",
         "python -m printerkit duplex plan /x.pdf --offline",
-        "ipptool -tv ipp://printer.local/ipp/print get-printer-attributes.test",
+        "ipptool -T 15 -tv ipp://printer.local/ipp/print /usr/share/cups/ipptool/get-printer-attributes.test",
     ],
 )
 def test_the_guard_reads_asking_the_printer_as_a_read(cmd):
@@ -219,12 +219,40 @@ def test_a_huge_or_endless_answer_is_cut_off(monkeypatch):
 
 
 def test_an_ipv6_printer_is_reached_at_its_bracketed_address():
-    assert ipp.http_url("ipps://[fe80::1%25en0]:443/ipp/print") == "https://[fe80::1%25en0]:443/ipp/print"
+    assert ipp.http_url("ipps://[fe80::1%25en0]:443/ipp/print") == "https://[fe80::1%en0]:443/ipp/print"
     with pytest.raises(PrinterkitError):
         ipp.http_url("ipp://[fe80::1/ipp/print")
 
 
-def test_the_guard_blocks_an_ipptool_test_file_of_the_agent_s_own():
-    cmd = "ipptool -f/abs/doc.pdf ipp://printer.local/ipp/print ipp_submit.test"
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "ipptool -f/abs/doc.pdf ipp://printer.local/ipp/print ipp_submit.test",
+        # ipptool reads a test file from the current directory first: a bare name may be the agent's own
+        "cd /tmp/x && ipptool ipp://printer.local/ipp/print get-printer-attributes.test",
+        "ipptool ipp://printer.local/ipp/print /tmp/x/get-printer-attributes.test",
+    ],
+)
+def test_the_guard_blocks_an_ipptool_test_file_of_the_agent_s_own(cmd):
     out = engine.hook_pretool({"tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s"})
     assert out and "other_route" in str(out)
+
+
+def test_a_printer_that_drips_its_headers_is_given_up_on_in_time():
+    import time
+
+    def drip(h):
+        h.wfile.write(b"HTTP/1.0 200 OK\r\n")
+        for _ in range(12):
+            h.wfile.write(b"X-Slow: y\r\n")
+            h.wfile.flush()
+            time.sleep(0.2)
+
+    server, uri = _serve(drip)
+    try:
+        start = time.monotonic()
+        with pytest.raises(PrinterkitError):
+            ipp.get_printer_attributes(uri, timeout=1)
+        assert time.monotonic() - start < 2.5
+    finally:
+        server.shutdown()

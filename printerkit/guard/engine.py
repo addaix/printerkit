@@ -721,11 +721,7 @@ def other_route(words: list) -> str:
     if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
         return "" if "--print-to-file" in args else cmd
     if cmd == "ipptool" and not all(
-        a.startswith(("-", "ipp://", "ipps://"))
-        or a in ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
-        or re.match(r"^\d+$", a)
-        or a in ("t", "-T")
-        for a in args
+        a.startswith(("-", "ipp://", "ipps://")) or _cups_read_test(a) or re.match(r"^\d+$", a) for a in args
     ):
         return "ipptool"
     if (
@@ -739,6 +735,26 @@ def other_route(words: list) -> str:
     ):
         return cmd
     return ""
+
+
+#: ipptool's own read-only test files. Only CUPS's copies count: ipptool looks in the current
+#: directory first, so a bare name may be a file the agent wrote (with a Print-Job in it).
+IPPTOOL_READ_TESTS = ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
+IPPTOOL_DIRS = ("/usr/share/cups/ipptool", "/usr/local/share/cups/ipptool", "/opt/homebrew/share/cups/ipptool")
+
+
+def _cups_read_test(word: str) -> bool:
+    """Whether ``word`` names one of CUPS's own read-only ipptool test files, by absolute path.
+
+    >>> _cups_read_test("/usr/share/cups/ipptool/get-printer-attributes.test")
+    True
+    >>> _cups_read_test("get-printer-attributes.test"), _cups_read_test("/tmp/x/get-printer-attributes.test")
+    (False, False)
+    >>> _cups_read_test("/usr/share/cups/ipptool/../../../tmp/get-printer-attributes.test")
+    False
+    """
+    directory, _, name = os.path.normpath(word).rpartition("/")
+    return word.startswith("/") and name in IPPTOOL_READ_TESTS and directory in IPPTOOL_DIRS
 
 
 def hook_pretool(payload: dict, env=None) -> dict | None:

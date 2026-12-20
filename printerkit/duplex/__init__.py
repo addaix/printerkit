@@ -167,7 +167,6 @@ def printer_output_attrs(queue: str, *, get=None, find_device=None) -> dict | No
     True
     """
     from .. import ipp
-    from ..util import PrinterkitError
 
     if find_device is None:
         from ..devices import device_for_queue as find_device
@@ -175,7 +174,7 @@ def printer_output_attrs(queue: str, *, get=None, find_device=None) -> dict | No
     try:
         device = find_device(queue)
         return get(device.url) if device is not None else None
-    except (PrinterkitError, OSError, ValueError):  # best effort: the queue's files still answer
+    except Exception:  # noqa: BLE001 - best effort: the queue's files still answer
         return None
 
 
