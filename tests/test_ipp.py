@@ -231,6 +231,13 @@ def test_an_ipv6_printer_is_reached_at_its_bracketed_address():
         # ipptool reads a test file from the current directory first: a bare name may be the agent's own
         "cd /tmp/x && ipptool ipp://printer.local/ipp/print get-printer-attributes.test",
         "ipptool ipp://printer.local/ipp/print /tmp/x/get-printer-attributes.test",
+        # ipptool reads flags letter by letter, and a value-taking letter eats the next argument
+        "ipptool ipp://h/ipp/print 7",
+        "ipptool ipp://h/ipp/print -P -d evil.test",
+        "ipptool ipp://h/ipp/print --ippserver -d evil.test",
+        "ipptool ipp://h/ipp/print -tf -d evil.test",
+        "ipptool ipp://h/ipp/print -tP -d evil.test",
+        "ipptool ipp://h/ipp/print -td -f evil.test",
     ],
 )
 def test_the_guard_blocks_an_ipptool_test_file_of_the_agent_s_own(cmd):
