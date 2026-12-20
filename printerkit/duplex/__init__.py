@@ -8,7 +8,9 @@ module adds what a tool needs around them:
   page first), so no driver option (``page-set``, ``outputorder``) decides the order, and the guard counts
   exactly the sheets of each pass. The plan picks the physical orders so the finished pile is collated.
 - :func:`paper_facts` reads what the print system knows about the paper path (the queue's page order, and on a
-  driverless queue whether output lands face up); :func:`resolve_paper_path` combines it with what was stored
+  driverless queue whether output lands face up), and what the printer itself reports about its output tray when
+  :func:`printer_output_attrs` asked it (a read-only IPP Get-Printer-Attributes, :mod:`printerkit.ipp`);
+  :func:`resolve_paper_path` combines it with what was stored
   for the printer and refuses to guess; :mod:`.calibrate` learns the rest from a two-sheet test.
 - :func:`image_for` maps a step id to its picture, for showing the user one step at a time; :func:`step_images`
   does it for a whole plan, picking the page-1-on-top variants when ``top_page_when_held`` is 1.
@@ -152,9 +154,41 @@ def driver_output_order(queue: str, *, ppd_dir: str = "/etc/cups/ppd") -> str:
     return paper_facts(queue, ppd_dir=ppd_dir)["driver_order"]["value"]
 
 
-def paper_facts(queue: str, *, ppd_dir: str = "/etc/cups/ppd", ppd_text: str | None = None) -> dict:
+def printer_output_attrs(queue: str, *, get=None, find_device=None) -> dict | None:
+    """What the printer behind ``queue`` reports about its output tray and bins, asked over IPP with a read-only
+    Get-Printer-Attributes (:mod:`printerkit.ipp`), or ``None`` when it is not a network printer, is off, or does
+    not answer. ``get`` and ``find_device`` are the seams (default: :func:`printerkit.ipp.get_printer_attributes`,
+    :func:`printerkit.devices.device_for_queue`).
+
+    >>> class Dev: url = "ipp://printer.local/ipp/print"
+    >>> printer_output_attrs("q", find_device=lambda q: Dev(), get=lambda uri: {"output-bin-default": "face-up"})
+    {'output-bin-default': 'face-up'}
+    >>> printer_output_attrs("q", find_device=lambda q: None) is None
+    True
+    """
+    from .. import ipp
+    from ..util import PrinterkitError
+
+    if find_device is None:
+        from ..devices import device_for_queue as find_device
+    get = get or ipp.get_printer_attributes
+    try:
+        device = find_device(queue)
+        return get(device.url) if device is not None else None
+    except (PrinterkitError, OSError):
+        return None
+
+
+def paper_facts(
+    queue: str, *, ppd_dir: str = "/etc/cups/ppd", ppd_text: str | None = None, printer_attrs: dict | None = None
+) -> dict:
     """What the print system says about this queue's paper path, each fact with its source. Read-only (files and
-    ``lpoptions``; nothing is sent to the printer).
+    ``lpoptions``; nothing is sent to the printer: ``printer_attrs`` is what the printer reported, when the caller
+    asked it, see :func:`printer_output_attrs`).
+
+    - ``output_face_up`` from ``printer_attrs``: the printer's own output tray (``printer-output-tray``
+      ``pagedelivery`` or ``stackingorder``) or default bin (``output-bin-default``), ``confidence: "read"``,
+      preferred over everything below (:func:`printerkit.ipp.output_face_up`).
 
     - ``driver_order``: ``normal``/``reverse``, from ``lpoptions`` then the PPD's ``*DefaultOutputOrder``.
     - ``output_face_up``: on a driverless queue (AirPrint / IPP Everywhere), CUPS derives
@@ -170,6 +204,10 @@ def paper_facts(queue: str, *, ppd_dir: str = "/etc/cups/ppd", ppd_text: str | N
     (True, 'read')
     >>> paper_facts("q", ppd_dir="/nonexistent", ppd_text="*DefaultOutputOrder: Normal\\n")["output_face_up"]["confidence"]
     'hint'
+    >>> tray = {"printer-output-tray": "type=unRemovableBin;stackingorder=firstToLast;pagedelivery=faceDown;"}
+    >>> f = paper_facts("q", ppd_dir="/nonexistent", ppd_text=ppd, printer_attrs=tray)["output_face_up"]
+    >>> f["value"], f["source"]
+    (False, 'ipp printer-output-tray pagedelivery=faceDown')
     """
     import re
 
@@ -213,6 +251,12 @@ def paper_facts(queue: str, *, ppd_dir: str = "/etc/cups/ppd", ppd_text: str | N
             ),
             "confidence": "read" if driverless and ppd_order == "reverse" else "hint",
         }
+    if printer_attrs:
+        from ..ipp import output_face_up
+
+        reported = output_face_up(printer_attrs)
+        if reported is not None:
+            facts["output_face_up"] = reported
     return facts
 
 
