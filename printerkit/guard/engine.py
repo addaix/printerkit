@@ -720,9 +720,7 @@ def other_route(words: list) -> str:
         return cmd
     if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
         return "" if "--print-to-file" in args else cmd
-    if cmd == "ipptool" and not all(
-        a.startswith(("-", "ipp://", "ipps://")) or _cups_read_test(a) or re.match(r"^\d+$", a) for a in args
-    ):
+    if cmd == "ipptool" and not _ipptool_reads_only(args):
         return "ipptool"
     if (
         cmd in ("curl", "wget", "nc", "ncat")
@@ -740,7 +738,39 @@ def other_route(words: list) -> str:
 #: ipptool's own read-only test files. Only CUPS's copies count: ipptool looks in the current
 #: directory first, so a bare name may be a file the agent wrote (with a Print-Job in it).
 IPPTOOL_READ_TESTS = ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
-IPPTOOL_DIRS = ("/usr/share/cups/ipptool", "/usr/local/share/cups/ipptool", "/opt/homebrew/share/cups/ipptool")
+#: ipptool options that take a number, and those that take any value (a variable, the FILE variable,
+#: which the read-only tests never use).
+_IPPTOOL_NUMBER_OPTS = ("-T", "-i", "-n", "-V")
+_IPPTOOL_VALUE_OPTS = ("-d", "-f")
+
+
+def _ipptool_reads_only(args: list) -> bool:
+    """Whether an ipptool command line only reads: options, ``ipp://`` / ``ipps://`` URIs, and CUPS's own
+    read-only tests by absolute path. A number is accepted only as the value of an option that takes one,
+    so a test file named ``7`` in the current folder is not.
+
+    >>> _ipptool_reads_only(["-T", "15", "-tv", "ipp://p/ipp/print", "/usr/share/cups/ipptool/get-jobs.test"])
+    True
+    >>> _ipptool_reads_only(["-V", "2.0", "ipp://p/ipp/print", "/usr/share/cups/ipptool/get-jobs.test"])
+    True
+    >>> _ipptool_reads_only(["ipp://p/ipp/print", "7"]), _ipptool_reads_only(["-T", "5", "ipp://p", "7"])
+    (False, False)
+    """
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in _IPPTOOL_NUMBER_OPTS:
+            if i + 1 >= len(args) or not re.fullmatch(r"\d+(\.\d+)?", args[i + 1]):
+                return False
+            i += 2
+            continue
+        if a in _IPPTOOL_VALUE_OPTS:
+            i += 2
+            continue
+        if not (a.startswith(("-", "ipp://", "ipps://")) or _cups_read_test(a)):
+            return False
+        i += 1
+    return True
 
 
 def _cups_read_test(word: str) -> bool:
@@ -754,6 +784,8 @@ def _cups_read_test(word: str) -> bool:
     False
     """
     directory, _, name = os.path.normpath(word).rpartition("/")
+    from ..util import IPPTOOL_DIRS
+
     return word.startswith("/") and name in IPPTOOL_READ_TESTS and directory in IPPTOOL_DIRS
 
 
