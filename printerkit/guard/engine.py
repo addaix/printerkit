@@ -721,7 +721,7 @@ def other_route(words: list) -> str:
     if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
         return "" if "--print-to-file" in args else cmd
     if cmd == "ipptool" and not all(
-        a.startswith(("-", "ipp"))
+        a.startswith(("-", "ipp://", "ipps://"))
         or a in ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
         or re.match(r"^\d+$", a)
         or a in ("t", "-T")

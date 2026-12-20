@@ -48,7 +48,8 @@ class NetDevice:
             self.service, "http"
         )
         path = self.txt.get("rp") or self.txt.get("rs") or ""
-        return f"{scheme}://{self.host}:{self.port}/{path.strip('/')}"
+        host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host  # IPv6
+        return f"{scheme}://{host}:{self.port}/{path.strip('/')}"
 
 
 def parse_lpstat_v(text: str) -> dict:
@@ -181,7 +182,7 @@ def device_for_queue(queue: str, *, seconds: float = DISCOVERY_SECONDS) -> NetDe
     if uri.startswith("dnssd://"):
         name, service = split_dnssd_uri(uri)
         return lookup(name, service, seconds=seconds)
-    m = re.match(r"(ipps?)://([^/:]+)(?::(\d+))?(/.*)?", uri)
+    m = re.match(r"(ipps?)://(\[[^\]/]+\]|[^/:]+)(?::(\d+))?(/.*)?", uri)
     if m:
         scheme, host, port, path = m.groups()
         return NetDevice(queue, f"_{scheme}._tcp", host, int(port or 631), {"rp": (path or "").lstrip("/")})

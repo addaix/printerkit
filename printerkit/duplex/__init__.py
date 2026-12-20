@@ -175,7 +175,7 @@ def printer_output_attrs(queue: str, *, get=None, find_device=None) -> dict | No
     try:
         device = find_device(queue)
         return get(device.url) if device is not None else None
-    except (PrinterkitError, OSError):
+    except (PrinterkitError, OSError, ValueError):  # best effort: the queue's files still answer
         return None
 
 
@@ -316,6 +316,11 @@ def resolve_paper_path(
         raise PrinterkitError(
             f"the paper path ({source}) says output lands face {'up' if path.output_face_up else 'down'}, but "
             f"{face['source']} says face {'up' if face['value'] else 'down'}: run `printerkit duplex calibrate`"
+            + (
+                " (or, if the printer misreports its tray, add `--offline` so it is not asked)"
+                if face["source"].startswith("ipp")
+                else ""
+            )
         )
     return path, source, notes
 

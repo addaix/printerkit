@@ -302,7 +302,8 @@ def cmd_duplex(a):
 
     p = _profile(a.printer)
     queue = p.get("queue", "")
-    asked = None if (a.offline or not queue) else duplex.printer_output_attrs(queue)
+    asks = a.action in ("calibrate", "learn", "plan")  # split needs no paper facts from the printer
+    asked = duplex.printer_output_attrs(queue) if asks and queue and not a.offline else None
     facts = duplex.paper_facts(queue, printer_attrs=asked) if queue else {}
     order = a.driver_order if a.driver_order != "auto" else facts.get("driver_order", {}).get("value", "normal")
     if a.action == "calibrate":

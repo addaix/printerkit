@@ -20,8 +20,10 @@ RFC 8010.
 from __future__ import annotations
 
 import re
+import http.client
 import ssl
 import struct
+import time
 import urllib.request
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -33,6 +35,9 @@ GET_PRINTER_ATTRIBUTES = 0x000B
 IPP_VERSION = (2, 0)
 IPP_PORT = 631
 TIMEOUT = 10.0
+#: The most an answer may hold, and the deepest collection nesting read.
+MAX_RESPONSE_BYTES = 1 << 20
+MAX_DEPTH = 32
 #: What printerkit asks for by default: the output tray and bins (PWG 5100.13, 5100.2).
 OUTPUT_ATTRIBUTES = ("printer-output-tray", "output-bin-supported", "output-bin-default")
 
@@ -74,6 +79,15 @@ def parse_response(data: bytes) -> dict[str, Any]:
     ...
     printerkit.util.PrinterkitError: the printer answered IPP status 0x0400 (client-error-bad-request)
     """
+    try:
+        return _parse(data)
+    except PrinterkitError:
+        raise
+    except (struct.error, IndexError, ValueError, RecursionError) as error:
+        raise PrinterkitError(f"a malformed IPP response ({type(error).__name__}: {error})") from error
+
+
+def _parse(data: bytes) -> dict[str, Any]:
     if len(data) < 8:
         raise PrinterkitError(f"not an IPP response ({len(data)} bytes)")
     status = struct.unpack(">H", data[2:4])[0]
@@ -122,19 +136,21 @@ class _Reader:
     def short(self) -> int:
         return struct.unpack(">H", self.take(2))[0]
 
-    def attribute(self, tag: int) -> tuple[str, Any]:
+    def attribute(self, tag: int, depth: int = 0) -> tuple[str, Any]:
         name = self.take(self.short()).decode("utf-8", "replace")
         raw = self.take(self.short())
         if tag == _BEGIN_COLLECTION:
-            return name, self.collection()
+            if depth >= MAX_DEPTH:
+                raise PrinterkitError(f"IPP collections nested deeper than {MAX_DEPTH}")
+            return name, self.collection(depth + 1)
         return name, _value(tag, raw)
 
-    def collection(self) -> dict[str, Any]:
+    def collection(self, depth: int = 1) -> dict[str, Any]:
         members: dict[str, list] = {}
         key = ""
         while True:
             tag = self.byte()
-            _, value = self.attribute(tag)
+            _, value = self.attribute(tag, depth)
             if tag == _END_COLLECTION:
                 break
             if tag == _MEMBER_NAME:
@@ -155,6 +171,8 @@ def _value(tag: int, raw: bytes) -> Any:
         return struct.unpack(">iib", raw)
     if tag in (_TEXT_LANG, _NAME_LANG) and len(raw) >= 4:  # language, then the text
         n = struct.unpack(">H", raw[:2])[0]
+        if 4 + n > len(raw):
+            raise PrinterkitError("a text-with-language value longer than its attribute")
         m = struct.unpack(">H", raw[2 + n : 4 + n])[0]
         return raw[4 + n : 4 + n + m].decode("utf-8", "replace")
     if tag == _DATETIME:
@@ -167,23 +185,45 @@ def http_url(uri: str) -> str:
 
     >>> http_url("ipp://printer.local/ipp/print"), http_url("ipps://10.0.0.5:443/ipp/print")
     ('http://printer.local:631/ipp/print', 'https://10.0.0.5:443/ipp/print')
+    >>> http_url("ipp://[fe80::1]/ipp/print")
+    'http://[fe80::1]:631/ipp/print'
     """
-    m = re.match(r"^(ipps?)://([^/]+?)(?::(\d+))?(/.*)?$", uri)
+    m = re.match(r"^(ipps?)://(\[[0-9A-Fa-f:.%\w]+\]|[^/:\[\]\s]+)(?::(\d+))?(/\S*)?$", uri)
     if not m:
         raise PrinterkitError(f"not an ipp:// or ipps:// URI: {uri}")
     scheme = "https" if m.group(1) == "ipps" else "http"
     return f"{scheme}://{m.group(2)}:{m.group(3) or IPP_PORT}{m.group(4) or '/'}"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise PrinterkitError("the printer answered with a redirect; printerkit does not follow it")
+
+
 def http_post(url: str, body: bytes, timeout: float) -> bytes:
-    """POST an IPP request. A printer's TLS certificate is self-signed, and the request only
-    reads, so it is not verified."""
+    """POST an IPP request straight to the printer: no proxy, no redirect, at most
+    :data:`MAX_RESPONSE_BYTES` read, and ``timeout`` for the whole exchange. A printer's TLS
+    certificate is self-signed, and the request only reads, so it is not verified."""
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/ipp"}, method="POST")
-    context = ssl._create_unverified_context() if url.startswith("https:") else None
+    handlers: list = [urllib.request.ProxyHandler({}), _NoRedirect()]
+    if url.startswith("https:"):
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    opener = urllib.request.build_opener(*handlers)
+    deadline = time.monotonic() + timeout
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
-            return resp.read()
-    except OSError as error:
+        with opener.open(req, timeout=timeout) as resp:
+            chunks, size = [], 0
+            while chunk := (resp.read1(65536) if hasattr(resp, "read1") else resp.read(65536)):
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise PrinterkitError(f"the IPP answer from {url} is larger than {MAX_RESPONSE_BYTES} bytes")
+                if time.monotonic() > deadline:
+                    raise PrinterkitError(f"the IPP answer from {url} took longer than {timeout:g} s")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except PrinterkitError:
+        raise
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise PrinterkitError(f"no IPP answer from {url}: {error}") from error
 
 
@@ -208,10 +248,12 @@ def output_face_up(attrs: dict) -> dict | None:
     """Whether the default output delivers sheets face up, read from what the printer reports,
     or ``None`` when it does not say.
 
-    In order: the output tray's ``pagedelivery`` (``faceUp…`` / ``faceDown…``), then its
-    ``stackingorder`` (``lastToFirst`` is face-up delivery, ``firstToLast`` face-down: the
-    rule CUPS itself uses to write ``*DefaultOutputOrder``), then an ``output-bin-default``
-    named ``face-up`` / ``face-down``. With several trays, the one named like the default bin.
+    In order: the output tray's ``pagedelivery`` (``faceUp`` / ``faceDown``), then its
+    ``stackingorder`` (RFC 3805: ``lastToFirst`` puts each page's back against the front of
+    the one before, which is face-up delivery; ``firstToLast`` face-down; CUPS reads
+    ``stackingorder=lastToFirst`` the same way for a bin's page order), then an ``output-bin-default``
+    named ``face-up`` / ``face-down``. With several trays, the one at the default bin's position
+    in ``output-bin-supported`` (CUPS pairs them the same way), else the one named like it.
 
     >>> output_face_up({"printer-output-tray": "type=x;stackingorder=firstToLast;"})["value"]
     False
@@ -222,11 +264,19 @@ def output_face_up(attrs: dict) -> dict | None:
     True
     >>> output_face_up({"printer-output-tray": ["name=a;stackingorder=lastToFirst;", "name=b;"]}) is None
     True
+    >>> output_face_up({"printer-output-tray": ["name=OutBin1;pagedelivery=faceDown;", "name=OutBin2;pagedelivery=faceUp;"],
+    ...                 "output-bin-supported": ["top", "rear"], "output-bin-default": "rear"})["value"]
+    True
     """
     trays = _trays(attrs)
     default = str(attrs.get("output-bin-default") or "")
     if len(trays) > 1:
-        trays = [t for t in trays if default and t.get("name", "").lower().replace(" ", "-") == default.lower()]
+        bins = attrs.get("output-bin-supported")
+        bins = [str(b) for b in (bins if isinstance(bins, list) else [bins] if bins else [])]
+        if default and len(bins) == len(trays) and default in bins:
+            trays = [trays[bins.index(default)]]
+        else:
+            trays = [t for t in trays if default and t.get("name", "").lower().replace(" ", "-") == default.lower()]
     if len(trays) == 1:
         tray = trays[0]
         delivery = tray.get("pagedelivery", "").lower()

@@ -6,8 +6,8 @@ Get-Printer-Attributes, and answers with the attributes a test gives it, in RFC 
 """
 
 import struct
-import typing
 import threading
+import typing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -151,5 +151,80 @@ def test_the_guard_reads_asking_the_printer_as_a_read(cmd):
     ],
 )
 def test_the_guard_still_blocks_other_ipp_routes(cmd):
+    out = engine.hook_pretool({"tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s"})
+    assert out and "other_route" in str(out)
+
+
+# --- review round 1: a hostile or broken printer never crashes printerkit
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        _attr(0x35, "printer-info", b"\x00\x10ab\x00\x00"),  # a language longer than the value
+        _attr(0x34, "deep", b"") * 3000,  # collections nested without end
+        _attr(0x21, "queued-job-count", b"\x00\x01"),  # an integer of the wrong size: kept as text, no crash
+    ],
+)
+def test_a_hostile_answer_is_an_error_or_a_value_never_a_crash(group):
+    try:
+        ipp.parse_response(_response(group))
+    except PrinterkitError:
+        pass
+
+
+def _serve(handler_body):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            handler_body(self)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"ipp://127.0.0.1:{server.server_port}/ipp/print"
+
+
+def test_a_redirect_is_refused_not_followed():
+    def redirect(h):
+        h.send_response(302)
+        h.send_header("Location", "http://127.0.0.1:9/elsewhere?x=1")
+        h.end_headers()
+
+    server, uri = _serve(redirect)
+    try:
+        with pytest.raises(PrinterkitError, match="redirect"):
+            ipp.get_printer_attributes(uri, timeout=5)
+    finally:
+        server.shutdown()
+
+
+def test_a_huge_or_endless_answer_is_cut_off(monkeypatch):
+    def flood(h):
+        h.send_response(200)
+        h.send_header("Content-Type", "application/ipp")
+        h.end_headers()
+        for _ in range(64):
+            h.wfile.write(b"\x00" * 65536)
+
+    monkeypatch.setattr(ipp, "MAX_RESPONSE_BYTES", 1 << 18)
+    server, uri = _serve(flood)
+    try:
+        with pytest.raises(PrinterkitError, match="larger than"):
+            ipp.get_printer_attributes(uri, timeout=5)
+    finally:
+        server.shutdown()
+
+
+def test_an_ipv6_printer_is_reached_at_its_bracketed_address():
+    assert ipp.http_url("ipps://[fe80::1%25en0]:443/ipp/print") == "https://[fe80::1%25en0]:443/ipp/print"
+    with pytest.raises(PrinterkitError):
+        ipp.http_url("ipp://[fe80::1/ipp/print")
+
+
+def test_the_guard_blocks_an_ipptool_test_file_of_the_agent_s_own():
+    cmd = "ipptool -f/abs/doc.pdf ipp://printer.local/ipp/print ipp_submit.test"
     out = engine.hook_pretool({"tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s"})
     assert out and "other_route" in str(out)
