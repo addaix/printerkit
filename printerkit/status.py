@@ -110,7 +110,16 @@ def get_attributes(uri: str, *, timeout: float = IPP_TIMEOUT) -> dict:
         raise PrinterkitError(
             "`ipptool` not found: it ships with CUPS (macOS: built in; Linux: package cups-ipp-utils or cups)"
         )
-    out = run(["ipptool", "-T", str(int(timeout)), "-tv", uri, IPPTOOL_TEST], timeout=timeout + 5, check=False)
+    import os
+    import tempfile
+
+    from .util import IPPTOOL_DIRS
+
+    # ipptool reads a test file from the current folder before its own copy: name CUPS's copy, or run it from an
+    # empty folder, so a file named like the test in the caller's folder is never the one run
+    test = next((f"{d}/{IPPTOOL_TEST}" for d in IPPTOOL_DIRS if os.path.isfile(f"{d}/{IPPTOOL_TEST}")), IPPTOOL_TEST)
+    with tempfile.TemporaryDirectory() as empty:
+        out = run(["ipptool", "-T", str(int(timeout)), "-tv", uri, test], timeout=timeout + 5, check=False, cwd=empty)
     attrs = parse_ipptool(out)
     if not attrs:
         raise PrinterkitError(f"no answer from {uri}: {out.strip().splitlines()[-1] if out.strip() else 'nothing'}")

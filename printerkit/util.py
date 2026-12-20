@@ -61,12 +61,17 @@ def have(program: str) -> bool:
     return shutil.which(program) is not None
 
 
-def run(cmd, *, timeout: float = DEFAULT_TIMEOUT, check: bool = True) -> str:
+#: Where CUPS keeps ipptool's own test files: only a folder the system protects, since a user-owned one
+#: (Homebrew's, /usr/local) could hold a test file an agent wrote.
+IPPTOOL_DIRS = ("/usr/share/cups/ipptool",)
+
+
+def run(cmd, *, timeout: float = DEFAULT_TIMEOUT, check: bool = True, cwd=None) -> str:
     """Run ``cmd`` (a list) and return its stdout; raise :class:`PrinterkitError` with stderr on failure."""
     if not have(cmd[0]):
         raise PrinterkitError(f"`{cmd[0]}` is not installed or not on the PATH")
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
     except subprocess.TimeoutExpired as e:
         raise PrinterkitError(f"`{' '.join(cmd)}` did not answer within {timeout:g} s") from e
     if check and p.returncode != 0:

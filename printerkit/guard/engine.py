@@ -720,13 +720,7 @@ def other_route(words: list) -> str:
         return cmd
     if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
         return "" if "--print-to-file" in args else cmd
-    if cmd == "ipptool" and not all(
-        a.startswith(("-", "ipp"))
-        or a in ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
-        or re.match(r"^\d+$", a)
-        or a in ("t", "-T")
-        for a in args
-    ):
+    if cmd == "ipptool" and not _ipptool_reads_only(args):
         return "ipptool"
     if (
         cmd in ("curl", "wget", "nc", "ncat")
@@ -739,6 +733,85 @@ def other_route(words: list) -> str:
     ):
         return cmd
     return ""
+
+
+#: ipptool's own read-only test files. Only CUPS's copies count: ipptool looks in the current
+#: directory first, so a bare name may be a file the agent wrote (with a Print-Job in it).
+IPPTOOL_READ_TESTS = ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
+#: ipptool's single-letter flags, as it reads them: letter by letter, even combined (``-tv``). Those that
+#: take the next argument as a number, the one that takes a ``name=value`` variable, and those that take
+#: none. Anything else is refused rather than guessed at: ``-P`` and ``--ippserver`` write files, and
+#: ``-f`` (the FILE variable) is never used by the read-only tests.
+_IPPTOOL_VARIABLE = re.compile(r"[A-Za-z_][\w-]*=[^\s*?\[\]{}$`'\"\\<>|;&()~]*")
+#: Characters that let the shell turn one word into others (globs, braces, expansions) or that a
+#: redirection is made of: a word holding one is refused, quoted or not, since the walk sees words unquoted.
+_SHELL_SPECIAL = re.compile(r"[\s*?\[\]{}$`'\"\\<>|;&()~]")
+_IPPTOOL_NUMBER_FLAGS = "TVin"
+_IPPTOOL_VALUE_FLAGS = "d"
+_IPPTOOL_BARE_FLAGS = "46CEILSXchlqtv"
+_IPPTOOL_LONG = ("--help", "--version", "--stop-after-include-error")
+
+
+def _ipptool_reads_only(args: list) -> bool:
+    """Whether an ipptool command line only reads: known flags, ``ipp://`` / ``ipps://`` URIs, and CUPS's
+    own read-only tests by absolute path. Flags are read as ipptool reads them, so a value-taking letter
+    inside a combined flag takes the next argument; a number is accepted only as such a value, so a test
+    file named ``7`` in the current folder is not.
+
+    >>> t = "/usr/share/cups/ipptool/get-jobs.test"
+    >>> _ipptool_reads_only(["-T", "15", "-tv", "-d", "user=me", "ipp://p/ipp/print", t])
+    True
+    >>> _ipptool_reads_only(["-tT", "5", "-V", "2.0", "ipp://p/ipp/print", t])
+    True
+    >>> _ipptool_reads_only(["ipp://p/ipp/print", "7"]), _ipptool_reads_only(["-T", "5", "ipp://p", "7"])
+    (False, False)
+    >>> [_ipptool_reads_only(["ipp://h/p", *f, "evil.test"]) for f in (["-P", "-d"], ["-tf", "-d"], ["--ippserver", "x"])]
+    [False, False, False]
+    >>> [_ipptool_reads_only(["ipp://h/p", *w]) for w in (["2>", "evil.test"], [">evil.test"], ["-d", "*"], ["-d", "$T"])]
+    [False, False, False, False]
+
+    Redirections are not dropped: the walk sees words after the quotes are gone, so ``'2>' evil.test``
+    would look like one. A redirection on an ipptool read is therefore refused too (the safe direction).
+    """
+    args = list(args)
+    if any(_SHELL_SPECIAL.search(a) for a in args):
+        return False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a in _IPPTOOL_LONG or a.startswith(("ipp://", "ipps://")) or _cups_read_test(a):
+            continue
+        if not a.startswith("-") or a.startswith("--") or len(a) < 2:
+            return False
+        for letter in a[1:]:
+            if letter in _IPPTOOL_NUMBER_FLAGS:
+                if i >= len(args) or not re.fullmatch(r"\d+(\.\d+)?", args[i]):
+                    return False
+                i += 1
+            elif letter in _IPPTOOL_VALUE_FLAGS:
+                if i >= len(args) or not _IPPTOOL_VARIABLE.fullmatch(args[i]):
+                    return False
+                i += 1
+            elif letter not in _IPPTOOL_BARE_FLAGS:
+                return False
+    return True
+
+
+def _cups_read_test(word: str) -> bool:
+    """Whether ``word`` names one of CUPS's own read-only ipptool test files, by absolute path.
+
+    >>> _cups_read_test("/usr/share/cups/ipptool/get-printer-attributes.test")
+    True
+    >>> _cups_read_test("get-printer-attributes.test"), _cups_read_test("/tmp/x/get-printer-attributes.test")
+    (False, False)
+    >>> _cups_read_test("/usr/share/cups/ipptool/../../../tmp/get-printer-attributes.test")
+    False
+    """
+    directory, _, name = os.path.normpath(word).rpartition("/")
+    from ..util import IPPTOOL_DIRS
+
+    return word.startswith("/") and name in IPPTOOL_READ_TESTS and directory in IPPTOOL_DIRS
 
 
 def hook_pretool(payload: dict, env=None) -> dict | None:

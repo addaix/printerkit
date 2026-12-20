@@ -302,7 +302,8 @@ def cmd_duplex(a):
 
     p = _profile(a.printer)
     queue = p.get("queue", "")
-    facts = duplex.paper_facts(queue) if queue else {}
+    asked = duplex.printer_output_attrs(queue) if queue and not a.offline else None
+    facts = duplex.paper_facts(queue, printer_attrs=asked) if queue else {}
     order = a.driver_order if a.driver_order != "auto" else facts.get("driver_order", {}).get("value", "normal")
     if a.action == "calibrate":
         files = calibrate.calibration_files(a.out or data_dir() / "duplex-calibration", driver_order=order)
@@ -632,6 +633,11 @@ def build_parser() -> argparse.ArgumentParser:
         "(calibrate: write the two-sheet test; learn: store the answers)",
     )
     p.add_argument("action", choices=["plan", "split", "calibrate", "learn"])
+    p.add_argument(
+        "--offline",
+        action="store_true",
+        help="do not ask the printer about its output tray (it is asked read-only, over IPP, by default)",
+    )
     p.add_argument("pdf", nargs="?")
     p.add_argument("--pages", type=int, default=None, help="page count (default: read from the pdf, else 2)")
     p.add_argument("--binding", default="long", choices=["long", "short"])
