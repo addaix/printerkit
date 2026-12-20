@@ -739,11 +739,15 @@ def other_route(words: list) -> str:
 #: directory first, so a bare name may be a file the agent wrote (with a Print-Job in it).
 IPPTOOL_READ_TESTS = ("get-printer-attributes.test", "get-jobs.test", "get-job-attributes.test", "validate-job.test")
 #: ipptool's single-letter flags, as it reads them: letter by letter, even combined (``-tv``). Those that
-#: take the next argument as a number, those that take any value (a variable; the FILE variable, which the
-#: read-only tests never use), and those that take none. Anything else, ``-P`` and ``--ippserver`` (which
-#: write files) included, is refused rather than guessed at.
+#: take the next argument as a number, the one that takes a ``name=value`` variable, and those that take
+#: none. Anything else is refused rather than guessed at: ``-P`` and ``--ippserver`` write files, and
+#: ``-f`` (the FILE variable) is never used by the read-only tests.
+_IPPTOOL_VARIABLE = re.compile(r"[A-Za-z_][\w-]*=[^\s*?\[\]{}$`'\"\\<>|;&()~]*")
+#: Characters that let the shell turn one word into others (globs, braces, expansions) or that a
+#: redirection is made of: a word holding one is refused, quoted or not, since the walk sees words unquoted.
+_SHELL_SPECIAL = re.compile(r"[\s*?\[\]{}$`'\"\\<>|;&()~]")
 _IPPTOOL_NUMBER_FLAGS = "TVin"
-_IPPTOOL_VALUE_FLAGS = "df"
+_IPPTOOL_VALUE_FLAGS = "d"
 _IPPTOOL_BARE_FLAGS = "46CEILSXchlqtv"
 _IPPTOOL_LONG = ("--help", "--version", "--stop-after-include-error")
 
@@ -755,7 +759,7 @@ def _ipptool_reads_only(args: list) -> bool:
     file named ``7`` in the current folder is not.
 
     >>> t = "/usr/share/cups/ipptool/get-jobs.test"
-    >>> _ipptool_reads_only(["-T", "15", "-tv", "ipp://p/ipp/print", t, "2>/dev/null"])
+    >>> _ipptool_reads_only(["-T", "15", "-tv", "-d", "user=me", "ipp://p/ipp/print", t])
     True
     >>> _ipptool_reads_only(["-tT", "5", "-V", "2.0", "ipp://p/ipp/print", t])
     True
@@ -763,8 +767,15 @@ def _ipptool_reads_only(args: list) -> bool:
     (False, False)
     >>> [_ipptool_reads_only(["ipp://h/p", *f, "evil.test"]) for f in (["-P", "-d"], ["-tf", "-d"], ["--ippserver", "x"])]
     [False, False, False]
+    >>> [_ipptool_reads_only(["ipp://h/p", *w]) for w in (["2>", "evil.test"], [">evil.test"], ["-d", "*"], ["-d", "$T"])]
+    [False, False, False, False]
+
+    Redirections are not dropped: the walk sees words after the quotes are gone, so ``'2>' evil.test``
+    would look like one. A redirection on an ipptool read is therefore refused too (the safe direction).
     """
-    args = _shell_args(list(args))
+    args = list(args)
+    if any(_SHELL_SPECIAL.search(a) for a in args):
+        return False
     i = 0
     while i < len(args):
         a = args[i]
@@ -779,7 +790,7 @@ def _ipptool_reads_only(args: list) -> bool:
                     return False
                 i += 1
             elif letter in _IPPTOOL_VALUE_FLAGS:
-                if i >= len(args):
+                if i >= len(args) or not _IPPTOOL_VARIABLE.fullmatch(args[i]):
                     return False
                 i += 1
             elif letter not in _IPPTOOL_BARE_FLAGS:

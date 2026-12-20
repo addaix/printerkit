@@ -238,6 +238,13 @@ def test_an_ipv6_printer_is_reached_at_its_bracketed_address():
         "ipptool ipp://h/ipp/print -tf -d evil.test",
         "ipptool ipp://h/ipp/print -tP -d evil.test",
         "ipptool ipp://h/ipp/print -td -f evil.test",
+        # the shell turns one word into others, or a quoted '>' looks like a redirection
+        "ipptool ipp://h/ipp/print '2>' evil.test",
+        "ipptool ipp://h/ipp/print \\>evil.test",
+        "ipptool ipp://h/ipp/print -d *",
+        "ipptool ipp://h/ipp/print -d {a=b,evil.test}",
+        "ipptool ipp://h/ipp/print -d $T",
+        "ipptool ipp://h/ipp/print -d $(echo a=b evil.test)",
     ],
 )
 def test_the_guard_blocks_an_ipptool_test_file_of_the_agent_s_own(cmd):
