@@ -19,8 +19,8 @@ RFC 8010.
 
 from __future__ import annotations
 
-import re
 import http.client
+import re
 import ssl
 import struct
 import time
