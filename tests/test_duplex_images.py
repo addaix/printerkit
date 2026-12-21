@@ -85,3 +85,56 @@ def test_after_the_set_aside_no_picture_shows_the_last_page_on_the_stack(name, f
     start, end = p.steps.index("set_aside_last_sheet_before"), p.steps.index(f"print_even_{p.second_pass_order}")
     for step, image in list(zip(p.steps, images))[start + 1 : end]:
         assert ">5</text>" not in Path(image).read_text(), (step, Path(image).name)
+
+
+def _build_tool():
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "tools" / "build_duplex_images.py"
+    spec = importlib.util.spec_from_file_location("build_duplex_images", path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("n, kind", [(4, "even"), (5, "odd")])
+def test_each_recipe_card_is_the_picture_the_plan_shows(name, n, kind):
+    """#22 review: the strips drew every archetype as if the last front were on top, and the committed strips
+    must be what the tool draws now."""
+    import re
+
+    tool = _build_tool()
+    pp = ARCHETYPES[name]
+    p = plan(pp, Document(n))
+    first = top_page_when_held(pass_pages(n, p)[0], pp) == 1
+    title, sub = tool.RECIPES[name.replace("_", "-")]
+    strip = tool.recipe(title, f"{sub} · {kind} page count", p.steps, first_on_top=first)
+    cards = re.findall(r'<svg x="\d+" y="120" (.*?</svg>)', strip)
+    pictures = step_images(p.steps, first_on_top=first, fmt="svg")
+    assert len(cards) == len(p.steps)
+    for step, card, picture in zip(p.steps, cards, pictures):
+        assert card == Path(picture).read_text().split(" ", 1)[1].split(" ", 1)[1], (step, Path(picture).name)
+    committed = Path(pictures[0]).parents[1] / "recipes" / f"recipe-{name.replace('_', '-')}-{kind}-pages.svg"
+    assert committed.read_text() == strip
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("driver_order", ["normal", "reverse"])
+def test_the_cli_plan_shows_no_set_aside_page_on_the_stack(name, driver_order, monkeypatch, tmp_path):
+    """#22 review: `printerkit duplex plan` built its own picture list and never took the `-aside` pictures."""
+    from types import SimpleNamespace
+
+    import printerkit.__main__ as cli
+
+    monkeypatch.setenv("PRINTERKIT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(cli, "_profile", lambda printer: {"name": "x"})
+    a = SimpleNamespace(
+        printer="x", action="plan", offline=True, pdf=None, pages=5, binding="long", paper_path=name,
+        driver_order=driver_order, out=None,
+    )  # fmt: skip
+    r = cli.cmd_duplex(a)
+    steps = r["steps"]
+    start, end = steps.index("set_aside_last_sheet_before"), steps.index(f"print_even_{r['second_pass']}")
+    for step, image in list(zip(steps, r["images"]))[start + 1 : end]:
+        assert ">5</text>" not in Path(image).with_suffix(".svg").read_text(), (step, Path(image).name)

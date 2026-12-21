@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+from printerkit.duplex import pass_pages, top_page_when_held
 from printerkit.duplex.planner import ARCHETYPES, Document, plan
 
 OUT = os.path.join(os.path.dirname(HERE), "printerkit", "duplex", "images")
@@ -826,7 +827,8 @@ ASIDE_FUNCS = {
 }
 
 
-def recipe(title, subtitle, steps):
+def recipe(title, subtitle, steps, *, first_on_top=False):
+    """One numbered strip of ``steps``; ``first_on_top``: pass 1 comes out with page 1 on top of the held stack."""
     n = len(steps)
     w, h = 40 + n * 380, 540
     parts = [
@@ -840,9 +842,11 @@ def recipe(title, subtitle, steps):
         prev = steps[i - 1] if i else ""
         aside = "set_aside_last_sheet_before" in steps[:i]
         if sid == "load_upright_tray" and prev.startswith("move_"):
-            inner = s_load_upright(prev[5:], aside=aside)
+            inner = s_load_upright(prev[5:], first_on_top, aside=aside)
         elif sid.startswith("move_"):
-            inner = s_move(sid[5:], aside=aside)
+            inner = s_move(sid[5:], first_on_top, aside=aside)
+        elif sid == "hold_readable":
+            inner = s_hold_readable(first_on_top)
         else:
             inner = STEP_FUNCS[sid]()
         parts.append(inner.replace('<svg xmlns="http://www.w3.org/2000/svg" ', f'<svg x="{x}" y="120" ', 1))
@@ -905,10 +909,11 @@ def main():
         save("steps/" + name, fn())
     for key, (title, sub) in RECIPES.items():
         arche = ARCHETYPES[key.replace("-", "_")]
-        p = plan(arche, Document(5))
-        save("recipes/recipe-" + key + "-odd-pages", recipe(title, sub + " · odd page count", p.steps))
-        p2 = plan(arche, Document(4))
-        save("recipes/recipe-" + key + "-even-pages", recipe(title, sub + " · even page count", p2.steps))
+        for n, kind in ((5, "odd"), (4, "even")):
+            p = plan(arche, Document(n))
+            first = top_page_when_held(pass_pages(n, p)[0], arche) == 1
+            strip = recipe(title, f"{sub} · {kind} page count", p.steps, first_on_top=first)
+            save(f"recipes/recipe-{key}-{kind}-pages", strip)
 
 
 if __name__ == "__main__":

@@ -373,8 +373,8 @@ def cmd_duplex(a):
             "finish": duplex.finish_text(pl, a.pages),
             "notes": list(pl.notes) + notes,
             "images": [
-                str(duplex.image_for(s, after=(pl.steps[i - 1] if i else ""), first_on_top=top == 1))
-                for i, s in enumerate(pl.steps)
+                str(x)
+                for s, x in zip(pl.steps, duplex.step_images(pl.steps, first_on_top=top == 1))
                 if _exists(duplex, s)
             ],
         }

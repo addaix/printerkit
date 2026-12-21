@@ -236,8 +236,6 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
     if odd_handling == "set_aside_last_sheet_before":
         steps.append("set_aside_last_sheet_before")
     steps += [f"move_{move}", f"load_{printer.tray}_tray", f"print_even_{second}"]
-    if odd_handling == "remove_leftover_after":
-        steps.append("remove_leftover_after")
     steps.append("check_result")
     collated = second == collated_second_pass(printer)
     turn = collated and printer.output_face_up

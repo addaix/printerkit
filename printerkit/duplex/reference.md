@@ -117,9 +117,9 @@ Whatever the output face, **the last sheet printed lands on top** of the output 
 ### 4.3 Archetypes (typical values; confirm before trusting)
 | Archetype (`ARCHETYPES` key) | Examples | tray | A | B | Move | 1st pass | 2nd pass | Odd *N* | Finish |
 |---|---|---|---|---|---|---|---|---|---|
-| `rear_feed_inkjet` | Canon PIXMA G3020 / G-series, Epson rear-feed | upright | up | up | **calendar flip** | normal | normal | leftover sheet stays in tray: remove after | **turn the pile over** |
+| `rear_feed_inkjet` | Canon PIXMA G3020 / G-series, Epson rear-feed | upright | up | up | **calendar flip** | normal | normal | set the last sheet aside **before** pass 2 | **turn the pile over** |
 | `cassette_laser_face_down` | most mono lasers, cassette + top tray | flat | down | down | **keep** | **reverse** | **reverse** | set the last sheet aside **before** pass 2 | in order as it is |
-| `cassette_inkjet_face_up` | front-cassette inkjets (U-turn path) | flat | down | up | **keep** | **reverse** | normal | remove after | **turn the pile over** |
+| `cassette_inkjet_face_up` | front-cassette inkjets (U-turn path) | flat | down | up | **keep** | **reverse** | normal | set the last sheet aside **before** pass 2 | **turn the pile over** |
 | `manual_slot_laser_face_down` | manual feed / MP slot, prints the face-up side | flat | up | down | **book flip** | normal | **reverse** | set aside before | in order as it is |
 
 Orders are **physical** (the order the sheets come out). The values come from `python -m printerkit.duplex.planner`. With an odd *N* the sheet with the last page goes under the finished pile, printed side up. The cassette-inkjet row is Epson's published front-feed recipe (pass 1 last page first) [1]. The cassette-laser row differs from the familiar "both passes in normal order": that gets every back right too, but leaves the finished pile with its sheets in reverse order (5 6, 3 4, 1 2 from the top); `plan(..., first_pass_reversed=False)` still gives it, with `collated=False`.
@@ -270,7 +270,7 @@ The pictures that show a page number on the held stack (`hold-readable`, the fou
 
 - Rear tray, portrait, **print side facing up** [4] → `tray='upright'`, A = up. Single-sheet corner-mark test by the user: the page top enters first (L).
 - Rear-feed path: sheets exit at the front **printed side up** (B = up; confirm by looking).
-- `plan(ARCHETYPES['rear_feed_inkjet'], Document(5))` → move **calendar flip**, pass 1 and pass 2 **normal** (physical), odd *N*: **remove the leftover sheet after**, then **turn the pile over** and put the last sheet under it. Reversals: tray 1 + flip 1 = 2 (even).
+- `plan(ARCHETYPES['rear_feed_inkjet'], Document(5))` → move **calendar flip**, pass 1 and pass 2 **normal** (physical), odd *N*: **set the last sheet aside before the reload**, then **turn the pile over** and put the last sheet under it. Reversals: tray 1 + flip 1 = 2 (even).
 - Its driverless queue prints every job last page first (`*DefaultOutputOrder: Reverse`), so the pass files are written reversed (pass 1 file 9, 7, 5, 3, 1 for 10 pages; pass 2 file 10, 8, 6, 4, 2) and come out 1, 3, … and 2, 4, …. That `Reverse` is also printerkit's evidence for face-up output.
 - In the tray's own frame, this is "turn it like a book page, keeping the top edge down", the same move as seen from another frame (B·S = C). Never mix the two wordings with one user.
 - This agrees with Epson's rear-feed recipe: odd pages without "Print Last Page First", flip the printed pages over, load them top edge first, then print the even pages [1].
