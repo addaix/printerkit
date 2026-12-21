@@ -20,10 +20,10 @@ The model (see ``manual-duplex-reference.md`` for the full explanation):
 >>> g3020 = PaperPath(tray='upright', prints_side_facing_up=True, output_face_up=True)
 >>> p = plan(g3020, Document(n_pages=5))
 >>> p.move, p.first_pass_order, p.second_pass_order, p.odd_page_handling, p.turn_pile_over
-('calendar_flip', 'normal', 'normal', 'remove_leftover_after', True)
+('calendar_flip', 'normal', 'normal', 'set_aside_last_sheet_before', True)
 >>> p.steps  # doctest: +NORMALIZE_WHITESPACE
-('print_odd_normal', 'hold_readable', 'move_calendar_flip', 'load_upright_tray',
- 'print_even_normal', 'remove_leftover_after', 'check_result', 'turn_pile_over',
+('print_odd_normal', 'hold_readable', 'set_aside_last_sheet_before', 'move_calendar_flip',
+ 'load_upright_tray', 'print_even_normal', 'check_result', 'turn_pile_over',
  'last_sheet_at_bottom')
 
 A typical laser: front cassette (prints the side facing down), face-down output.
@@ -223,21 +223,19 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
     second: Order = "normal" if reversals % 2 == 0 else "reverse"
 
     # --- Parity ---------------------------------------------------------------
+    # The last sheet has nothing on its back: it is set aside before the reload, whatever
+    # the order. A reverse pass 2 would feed it first and shift every back by one; a normal
+    # one feeds it last, so setting it aside changes nothing for the others and leaves no
+    # sheet in the tray for the next job to print on. (``remove_leftover_after``, taking it
+    # out of the tray after pass 2, is no longer planned; its picture stays for old plans.)
     odd = doc.n_pages % 2 == 1
-    if not odd:
-        odd_handling = None
-    elif second == "normal":
-        odd_handling = "remove_leftover_after"
-    else:
-        odd_handling = "set_aside_last_sheet_before"
+    odd_handling = "set_aside_last_sheet_before" if odd else None
 
     first: Order = "reverse" if first_pass_reversed else "normal"
     steps = [f"print_odd_{first}", "hold_readable"]
     if odd_handling == "set_aside_last_sheet_before":
         steps.append("set_aside_last_sheet_before")
     steps += [f"move_{move}", f"load_{printer.tray}_tray", f"print_even_{second}"]
-    if odd_handling == "remove_leftover_after":
-        steps.append("remove_leftover_after")
     steps.append("check_result")
     collated = second == collated_second_pass(printer)
     turn = collated and printer.output_face_up

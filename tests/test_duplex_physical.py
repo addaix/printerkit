@@ -134,3 +134,15 @@ def test_calibration_files_are_two_pages_each(tmp_path):
     for label, pages in (("pass1", [1, 3]), ("pass2", [2, 4])):
         assert r[label]["pages"] == pages
         assert len(pypdf.PdfReader(r[label]["path"]).pages) == 2
+
+
+@pytest.mark.parametrize("pp", ALL_PATHS, ids=str)
+def test_an_odd_last_sheet_is_set_aside_before_the_reload_never_left_in_the_tray(pp):
+    """#22: a sheet taken out of the tray after pass 2 can be forgotten there, and the next job then prints on its
+    blank back. Setting it aside before the reload gives the same pile, whatever the order of pass 2."""
+    for n, binding in product([3, 5, 11], ("long", "short")):
+        p = plan(pp, Document(n, binding=binding))
+        assert p.odd_page_handling == "set_aside_last_sheet_before"
+        assert "remove_leftover_after" not in p.steps
+        assert p.steps.index("set_aside_last_sheet_before") < p.steps.index(f"load_{pp.tray}_tray")
+        _check(pp, n, binding, p)  # also: no sheet left in the tray, the set-aside one at an end of the stack

@@ -64,7 +64,13 @@ __all__ = [
 
 
 def image_for(
-    step_id: str, *, kind: str = "steps", fmt: str = "png", after: str = "", first_on_top: bool = False
+    step_id: str,
+    *,
+    kind: str = "steps",
+    fmt: str = "png",
+    after: str = "",
+    first_on_top: bool = False,
+    aside: bool = False,
 ) -> Path:
     """The picture for a planner step id (``move_calendar_flip`` -> ``images/steps/move-calendar-flip.png``).
 
@@ -75,18 +81,26 @@ def image_for(
     driver that reverses every job): the pictures that show a page number on the stack then use their ``-first``
     variant; the others are the same either way.
 
+    ``aside`` says the last sheet was set aside before this step (``set_aside_last_sheet_before``): a picture
+    that would show that sheet's page on top of the stack uses its ``-aside`` variant, which shows the page now
+    on top.
+
     >>> image_for('hold_readable').name, image_for('hold_readable', first_on_top=True).name
     ('hold-readable.png', 'hold-readable-first.png')
     >>> image_for('load_flat_tray', first_on_top=True).name
     'load-flat-tray.png'
+    >>> image_for('move_keep', aside=True).name, image_for('move_keep', first_on_top=True, aside=True).name
+    ('move-keep-aside.png', 'move-keep-first.png')
     """
     stem = step_id.replace("_", "-")
     candidates = []
     if after.startswith("move_"):
         candidates.append(f"{stem}-after-{after[5:].replace('_', '-')}")
     candidates.append(stem)
+    first = "-first" if first_on_top else ""
+    suffixes = dict.fromkeys([first + ("-aside" if aside else ""), first, ""])
     for name in candidates:
-        for suffix in ("-first", "") if first_on_top else ("",):
+        for suffix in suffixes:
             path = IMAGES / kind / f"{name}{suffix}.{fmt}"
             if path.exists():
                 return path
@@ -96,23 +110,31 @@ def image_for(
 def step_images(steps, *, first_on_top: bool = False, fmt: str = "png") -> list[Path]:
     """One picture per planner step, each chosen knowing the step before it and which page is on top.
 
-    >>> p = plan(ARCHETYPES['rear_feed_inkjet'], Document(5))
+    >>> p = plan(ARCHETYPES['rear_feed_inkjet'], Document(4))
     >>> [x.name for x in step_images(p.steps)][1:3]
     ['hold-readable.png', 'move-calendar-flip.png']
     >>> [x.name for x in step_images(p.steps, first_on_top=True)][1:3]
     ['hold-readable-first.png', 'move-calendar-flip-first.png']
+
+    After the last sheet (page 5) is set aside, the pictures show the page now on top of the stack:
+
+    >>> p = plan(ARCHETYPES['rear_feed_inkjet'], Document(5))
+    >>> [x.name for x in step_images(p.steps, first_on_top=True)][2:5]
+    ['set-aside-last-sheet-before.png', 'move-calendar-flip-first-aside.png', 'load-upright-tray-after-calendar-flip-first-aside.png']
     """
     steps = list(steps)
+    aside_at = steps.index("set_aside_last_sheet_before") if "set_aside_last_sheet_before" in steps else len(steps)
     return [
-        image_for(s, fmt=fmt, after=(steps[i - 1] if i else ""), first_on_top=first_on_top) for i, s in enumerate(steps)
+        image_for(s, fmt=fmt, after=(steps[i - 1] if i else ""), first_on_top=first_on_top, aside=i > aside_at)
+        for i, s in enumerate(steps)
     ]
 
 
 def pass_pages(n_pages: int, p: DuplexPlan) -> tuple[list[int], list[int]]:
     """Page numbers (1-based) of pass 1 and pass 2, in the order they must be sent.
 
-    The leftover blank back of an odd count is never sent; when pass 2 runs in reverse the
-    planner tells the user to set that sheet aside first, so the backs line up.
+    The leftover blank back of an odd count is never sent: the planner tells the user to set
+    that sheet aside before the reload, so the backs line up and no sheet stays in the tray.
     """
     fronts = list(range(1, n_pages + 1, 2))
     backs = list(range(2, n_pages + 1, 2))

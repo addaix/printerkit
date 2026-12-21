@@ -372,11 +372,7 @@ def cmd_duplex(a):
             "turn_pile_over": pl.turn_pile_over,
             "finish": duplex.finish_text(pl, a.pages),
             "notes": list(pl.notes) + notes,
-            "images": [
-                str(duplex.image_for(s, after=(pl.steps[i - 1] if i else ""), first_on_top=top == 1))
-                for i, s in enumerate(pl.steps)
-                if _exists(duplex, s)
-            ],
+            "images": [str(x) for x in duplex.step_images(pl.steps, first_on_top=top == 1)],
         }
     if a.action == "split":
         r = duplex.pass_files(
@@ -392,13 +388,6 @@ def _registered_tray(p):
 
     arche = ARCHETYPES.get(p.get("paper_path") or "")
     return arche.tray if arche else None
-
-
-def _exists(duplex, step):
-    try:
-        return duplex.image_for(step).exists()
-    except Exception:  # noqa: BLE001
-        return False
 
 
 # ------------------------------------------------------------------ manuals
