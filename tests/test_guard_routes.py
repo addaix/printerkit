@@ -85,6 +85,14 @@ def _pretool(cmd):
         # words xargs appends could add -d: a GET at a printer is refused too
         "cat a | xargs -I{} curl http://printer.local:631/{}",
         "SOFFICE=/usr/bin/soffice; $SOFFICE -p a.docx",
+        # review round 2: a name built from its own variable's values
+        "for c in lp lpr; do $c -d Office a.pdf && break; done",
+        "${LPR:-lpr} a.pdf",
+        '"${LPR:-/usr/bin/lpr}" a.pdf',
+        f"read -r I <<< ipptool; $I {TEST}",
+        "LP=$(command -v lp); $LP a.pdf",
+        "$(which lp) a.pdf",
+        "watch -d lp a.pdf",
     ],
 )
 def test_a_route_is_seen_however_the_shell_spells_it(cmd):
@@ -115,6 +123,16 @@ def test_a_route_is_seen_however_the_shell_spells_it(cmd):
         "[ -f a ] && echo ok",
         "for f in *.pdf; do echo $f; done",
         "which lp*",
+        # review round 2: a route named elsewhere in the line is not a variable's value
+        'OUT=$("$PY" -m pytest -k lpr 2>&1); echo "$OUT"',
+        "gh pr create --body \"$(cat <<'EOF'\nBlocks lp, lpr and ipptool.\nEOF\n)\" && $SHELL -c true",
+        '"$PY" -m pytest $(grep -l lpr tests/*.py)',
+        '"$PY" -m pytest $(git ls-files tests | grep lp)',
+        'PRINTERKIT_BACKEND=lp "$PY" -m pytest -q',
+        'T=lp; "$PY" -m pytest -k "$T"',
+        'LPR=$(command -v lpr); "$PY" -m pytest',
+        '"$EDITOR" "$(grep -l lpr *.md | head -1)"',
+        "$(git rev-parse --show-toplevel)/scripts/check.sh lp",
     ],
 )
 def test_harmless_lines_still_pass(cmd):
@@ -134,4 +152,13 @@ def test_a_long_line_with_a_bracket_is_passed_quickly():
 
     t = time.perf_counter()
     assert _pretool("echo '[" + "x" * 300_000 + "'") is None
+    assert time.perf_counter() - t < 0.5
+
+
+@pytest.mark.parametrize("word", ["x[a" * 13_000, "[" * 20_000, "{" + "," * 20_000 + "}"])
+def test_a_huge_command_word_is_judged_quickly(word):
+    import time
+
+    t = time.perf_counter()
+    _pretool(word + " lp-notes.md")
     assert time.perf_counter() - t < 0.5

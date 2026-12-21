@@ -677,8 +677,15 @@ _BUILT = re.compile(r"[$`*?\[{]")
 #: The parts of a name made of variables or substitutions, matched as ``*``.
 _DYNAMIC = re.compile(r"\$\{[^}]*\}|\$\w+|`[^`]*`")
 _GLOB_CHARS = re.compile(r"[*?]|\[[^\]]*\]")
-#: Longer words are not matched as globs on the fast path (fnmatch on a huge word is slow).
+#: Longer words are not matched as names a route may be built as (fnmatch on a huge word is slow).
 MAX_GLOB_WORD = 256
+#: A variable or substitution reference, in a command name: ``${X:-w}``, ``$X``, a substitution word.
+_REF = re.compile(r"(\$__sub_[0-9a-f]*__)|\$\{([A-Za-z_]\w*)(?:(:?[-=+?])([^}]*))?\}|\$([A-Za-z_]\w*)")
+_SUB_WORD = re.compile(r"\$__sub_[0-9a-f]*__")
+#: Commands whose arguments a substitution prints as they are: ``$(command -v lp)``.
+PRINTERS = {"echo", "printf", "command", "which", "type", "realpath", "readlink"}
+MAX_EXPANSIONS = 32
+MAX_EXPANSION_DEPTH = 4
 _NAMES_A_ROUTE = re.compile(
     r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
     r"rules\.json|printers\.json)\b"
@@ -761,30 +768,83 @@ def other_route(words: list, *, fed: bool = False) -> str:
     return ""
 
 
-def built_forms(words: list, named: set) -> list:
+def built_forms(words: list, binds: dict) -> list:
     """The commands ``words`` may be once the shell builds its command name: each a list of words
     to judge with :func:`other_route`, its real arguments kept.
 
-    A glob or a name partly made of variables is matched against the route names
-    (``/usr/bin/ippto?l``, ``${I}tool``); a brace list is expanded (``{ipptool,ipp://h/p,x}``);
-    a name made only of a variable or a substitution (``$I``, ``$(echo lp)``) may be any route the
-    line spells out where the shell would take it from (``named``: :func:`routes_named`).
+    A variable is each value the line gives it (``binds``: :func:`bindings`; ``${X:-w}`` adds
+    ``w``), a substitution each word it may print (``$(echo lp)``, ``$(command -v lp)``); one
+    the line does not give is ``*``. The names made so are matched against the route names, as
+    globs where they are (``/usr/bin/ippto?l``, ``i${p}tool``); a brace list is expanded
+    (``{ipptool,ipp://h/p,x}``). A name nothing is known of (``$EDITOR``) is none.
 
-    >>> built_forms(["/usr/bin/ippto?l", "ipp://h/p"], set()), built_forms(["$I", "x"], {"lp"})
+    >>> built_forms(["/usr/bin/ippto?l", "ipp://h/p"], {}), built_forms(["$I", "x"], {"I": {"lp"}})
     ([['ipptool', 'ipp://h/p']], [['lp', 'x']])
-    >>> built_forms(["${EDITOR:-vi}", "notes-on-lpr.md"], set()), built_forms(["lp", "a.pdf"], set())
-    ([], [])
+    >>> built_forms(["${EDITOR:-vi}", "notes-on-lpr.md"], {}), built_forms(["${P:-/usr/bin/lpr}"], {})
+    ([], [['lpr']])
     """
     word, args = words[0], words[1:]
-    if not _BUILT.search(word):
+    if not _BUILT.search(word) or len(_SUB_WORD.sub("$S", word)) > MAX_GLOB_WORD:
         return []
-    expanded = _braces(word)
-    pattern = _DYNAMIC.sub("*", os.path.basename(expanded[0]))
-    if _GLOB_CHARS.sub("", pattern):  # some of the name is spelled out: match it
-        routes = {r for r in ROUTE_NAMES if fnmatch.fnmatchcase(r, pattern)}
+    out = []
+    for made in sorted(_expansions(word, binds)):
+        expanded = _braces(made)
+        name = os.path.basename(expanded[0])
+        if not _GLOB_CHARS.sub("", name):
+            continue  # nothing of the name is known
+        routes = {r for r in ROUTE_NAMES if fnmatch.fnmatchcase(r, name)}
+        out += [[r, *expanded[1:], *args] for r in sorted(routes) if [r, *expanded[1:], *args] not in out]
+    return out
+
+
+def _expansions(word: str, binds: dict, depth: int = 0) -> set:
+    """The words ``word`` may become: each variable and substitution in it replaced by each value
+    it may have (``*`` for one not known), at most :data:`MAX_EXPANSIONS` of them."""
+    from .shellwalk import scan, segments, substitution_body
+
+    m = _REF.search(word)
+    if not m:
+        return {word}
+    if depth >= MAX_EXPANSION_DEPTH:
+        return {_REF.sub("*", word)}
+    sub, name, op, default, bare = m.groups()
+    if sub:
+        try:
+            segs = segments(scan(substitution_body(sub) or "")[0])
+        except ValueError:
+            segs = []
+        values = {a for w in segs if os.path.basename(w[0]) in PRINTERS for a in w[1:] if not a.startswith("-")}
     else:
-        routes = named
-    return [[r, *expanded[1:], *args] for r in sorted(routes)]
+        values = set(binds.get(name or bare, ()))
+        if op and op.lstrip(":") in ("-", "=") and default:
+            values.add(default)
+    out = set()
+    for value in sorted(values or {"*"}):
+        out |= _expansions(word[: m.start()] + value + word[m.end() :], binds, depth + 1)
+        if len(out) >= MAX_EXPANSIONS:
+            break
+    return set(sorted(out)[:MAX_EXPANSIONS])
+
+
+def bindings(command: str) -> dict:
+    """The values a command line gives each variable: ``X=v``, ``for X in a b``, ``read X <<< v``
+    (a substitution kept as its word, :func:`shellwalk.substitution_word`).
+
+    >>> b = bindings("for c in lp lpr; do $c a.pdf; done; I=$(command -v ipptool)")
+    >>> sorted(b["c"]), b["I"] == {"$__sub_" + "command -v ipptool".encode().hex() + "__"}
+    (['lp', 'lpr'], True)
+    """
+    from .shellwalk import scan, split_heredocs
+
+    plain = as_read(scan(split_heredocs(command)[0])[0])
+    binds: dict = {}
+    for name, value in re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=([^\s;&|()]*)", plain):
+        binds.setdefault(name, set()).add(value)
+    for name, values in re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)", plain):
+        binds.setdefault(name, set()).update(values.split())
+    for name, value in re.findall(r"\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)\s*<<<\s*([^\s;&|()]+)", plain):
+        binds.setdefault(name, set()).add(value)
+    return binds
 
 
 def _braces(word: str) -> list:
@@ -801,24 +861,6 @@ def as_read(command: str) -> str:
     return re.sub(r"[\\'\"]", "", re.sub(r"\\\n", "", command))
 
 
-def routes_named(command: str) -> set:
-    """The route names a command line hands the shell as a value: in an assignment (``I=ipptool``)
-    or a substitution (``$(command -v soffice)``). An argument, a path part or a comment naming
-    one (``pytest -k lpr``) does not count.
-
-    >>> sorted(routes_named("I=/usr/bin/ipptool; $I x")), routes_named("$PY -m pytest -k lpr  # lp")
-    (['ipptool'], set())
-    """
-    from .shellwalk import scan, split_heredocs
-
-    values = re.findall(r"(?:^|[\s;&|(])[A-Za-z_]\w*=([^\s;&|()]+)", as_read(command))
-    subs = scan(split_heredocs(command)[0])[1]
-    named = {os.path.basename(v) for v in values}
-    for sub in subs:
-        named |= {os.path.basename(w) for w in as_read(sub).split()}
-    return named & ROUTE_NAMES
-
-
 def _may_reach_a_printer(command: str) -> bool:
     """The hook's fast path: whether the line may name a route, the printerkit CLI or its files.
 
@@ -833,7 +875,7 @@ def _may_reach_a_printer(command: str) -> bool:
     for m in re.finditer(r"[^\s;&|()'\"<>]+", command):
         tok = m.group()
         if len(tok) <= MAX_GLOB_WORD and _BUILT.search(tok):
-            pattern = _DYNAMIC.sub("*", os.path.basename(_braces(tok)[0]))
+            pattern = os.path.basename(_DYNAMIC.sub("*", _braces(tok)[0]))
             if _GLOB_CHARS.sub("", pattern) and any(fnmatch.fnmatchcase(r, pattern) for r in ROUTE_NAMES):
                 return True
     return False
@@ -953,10 +995,10 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         )
     walked = shellwalk.walk(command)
     cmds = [words for _, words in walked]
-    named = routes_named(command)
+    binds = bindings(command)
     for wrappers, words in walked:
         fed = bool(shellwalk.FEEDERS & set(wrappers))
-        forms = [words, *built_forms(words, named)] if words else []
+        forms = [words, *built_forms(words, binds)] if words else []
         route = next((r for r in (other_route(f, fed=fed) for f in forms) if r), "")
         if route:
             return _deny(

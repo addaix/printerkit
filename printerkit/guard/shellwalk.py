@@ -44,7 +44,7 @@ WRAPPERS = {
     "command": set(),
     "caffeinate": {"-t", "-w"},
     "busybox": set(),
-    "watch": {"-n", "-d", "--interval"},
+    "watch": {"-n", "--interval"},  # -d takes its optional value attached
     "parallel": {"-j", "--jobs"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "setsid": set(),
@@ -138,8 +138,24 @@ def split_heredocs(command):
 
 
 #: What a ``$(...)`` or backtick substitution leaves in the line around it: one word the shell
-#: fills in, so ``$(echo lp) a.pdf`` stays one command whose name is not known.
-SUBSTITUTION = "$__substitution__"
+#: fills in, so ``$(echo lp) a.pdf`` stays one command. The word carries its body (hex), so a
+#: reader can tell what it may print (:func:`substitution_body`).
+_SUBSTITUTION = re.compile(r"\$__sub_([0-9a-f]*)__")
+
+
+def substitution_word(body):
+    """The word a substitution of ``body`` leaves in the line.
+
+    >>> substitution_word("echo lp"), substitution_body(substitution_word("echo lp"))
+    ('$__sub_6563686f206c70__', 'echo lp')
+    """
+    return "$__sub_" + body.encode().hex() + "__"
+
+
+def substitution_body(word):
+    """The body of the substitution word ``word`` (as :func:`substitution_word` made it), or None."""
+    m = _SUBSTITUTION.fullmatch(word)
+    return bytes.fromhex(m.group(1)).decode(errors="replace") if m else None
 
 
 def scan(text):
@@ -147,7 +163,7 @@ def scan(text):
 
     A ``#`` starts a comment only at the start of a word, outside quotes, as in bash.
     Substitutions run inside double quotes too, so their bodies are collected there; each
-    leaves :data:`SUBSTITUTION` in the text.
+    leaves its :func:`substitution_word` in the text.
     """
     out, subs, i, n = [], [], 0, len(text)
     single = double = False
@@ -175,14 +191,14 @@ def scan(text):
                 depth += {"(": 1, ")": -1}.get(text[j], 0)
                 j += 1
             subs.append(text[i + 2 : j - 1])
-            out.append(SUBSTITUTION)
+            out.append(substitution_word(subs[-1]))
             i = j
             continue
         elif c == "`":
             j = text.find("`", i + 1)
             j = n if j < 0 else j
             subs.append(text[i + 1 : j])
-            out.append(SUBSTITUTION)
+            out.append(substitution_word(subs[-1]))
             i = j + 1
             continue
         else:
