@@ -74,3 +74,14 @@ def test_plan_images_follow_top_page(reversed_, expected):
     p = plan(REAR, Document(5), first_pass_reversed=reversed_)
     top = top_page_when_held(pass_pages(5, p)[0], REAR)
     assert expected in _names(step_images(p.steps, first_on_top=top == 1))
+
+
+@pytest.mark.parametrize("name", list(ARCHETYPES))
+@pytest.mark.parametrize("first_on_top", [False, True])
+def test_after_the_set_aside_no_picture_shows_the_last_page_on_the_stack(name, first_on_top):
+    """#22: once page 5's sheet is set aside, the move and loading pictures show the page now on top, not 5."""
+    p = plan(ARCHETYPES[name], Document(5))
+    images = step_images(p.steps, first_on_top=first_on_top, fmt="svg")
+    start, end = p.steps.index("set_aside_last_sheet_before"), p.steps.index(f"print_even_{p.second_pass_order}")
+    for step, image in list(zip(p.steps, images))[start + 1 : end]:
+        assert ">5</text>" not in Path(image).read_text(), (step, Path(image).name)

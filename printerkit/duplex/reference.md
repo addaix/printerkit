@@ -147,9 +147,9 @@ Then `move = {(no swap, no top_down): keep, (no swap, top_down): spin, (swap, no
 
 **Collation rule (the finished pile).** The backs landing on the right sheets is not enough: the finished pile must read 1, 2, 3… once picked up, after at most one turn of the whole pile. Every sheet of pass 2 lands on top of the output pile. Face-up output: the backs face up, so sheet 1 must come out **first** (pass 2 **normal**): the pile then has page *N* on top and, **turned over once**, reads 1, 2, 3…. Face-down output: the fronts face up, so sheet 1 must come out **last** (pass 2 **reverse**): the pile reads 1, 2, 3… as it is. Reversing pass 1 flips the parity of the reversal count, so exactly one first-pass order gives that second-pass order; `plan` picks it (`collating_first_pass`). A plan with a forced first pass that breaks this says so (`collated=False`, a note). Example of the failure: a rear-tray inkjet with face-up output whose queue prints last page first. Sending the files in page order makes pass 1 come out 9, 7, …, 1; the reversal count then asks for pass 2 to come out 10, 8, …, 2; every back is right, but the pile has page 2 on top with page 1 behind it, then 4 over 3, and each sheet has to be turned by hand. Sending pass 1 as 9, 7, …, 1 (comes out 1, 3, …, 9) and pass 2 as 10, 8, …, 2 (comes out 2, 4, …, 10) fixes it: turn the pile over once, done.
 
-**Parity rule.** If *N* is odd:
-- pass 2 **normal** → the last sheet is never fed. It stays in the tray; tell the user to take it out (`remove_leftover_after`) and, once the pile is finished (turned over if planned), to put it under the pile, printed side up (`last_sheet_at_bottom`).
-- pass 2 **reverse** → the last sheet would be fed first and every back shifts by one. Tell the user to set it aside **before** reloading (`set_aside_last_sheet_before`), or add a blank page to the document so *N* is even. CUPS/cups-filters sometimes inserts a blank page itself in this case (users have reported an "extra blank page" with `page-set=even` + `outputorder=reverse`) [11]. Account for that if you drive CUPS. The set-aside sheet goes under the finished pile, printed side up (`last_sheet_at_bottom`).
+**Parity rule.** If *N* is odd, the last sheet has nothing on its back. Tell the user to set it aside **before** reloading (`set_aside_last_sheet_before`), whatever the order of pass 2; it is the top or the bottom sheet of the held stack. Once the pile is finished (turned over if planned), it goes under the pile, printed side up (`last_sheet_at_bottom`).
+- pass 2 **reverse** → left in, the last sheet would be fed first and every back would shift by one. Adding a blank page to the document so *N* is even also works. CUPS/cups-filters sometimes inserts a blank page itself in this case (users have reported an "extra blank page" with `page-set=even` + `outputorder=reverse`) [11]. Account for that if you drive CUPS.
+- pass 2 **normal** → left in, the last sheet is fed last, so it is never fed and stays in the tray. Taking it out after pass 2 (`remove_leftover_after`, which older plans emit) gives the same pile, but a sheet forgotten in the tray gets the next job printed on its blank back. Setting it aside first leaves nothing to forget.
 
 Image: `images/concepts/rule-odd-page-parity.png`. **This odd-page trap is the most common "it only goes wrong sometimes" cause.**
 
@@ -187,7 +187,7 @@ lp -d PRINTER -o page-set=even -o outputorder=normal doc.pdf   # pass 2
 6. **The move:** `steps/move-<move>`. Use exactly the step card's words ("like a wall calendar: top edge away from you and down").
 7. **Load:** `steps/load-upright-tray` or `steps/load-flat-tray`. Remind them to align the paper guides.
 8. **Print pass 2**, then **stop after the first sheet** if the printer allows it (or tell the user to watch it). Show `steps/check-result`.
-9. **Leftover** (if planned): `steps/remove-leftover-after`.
+9. **Leftover** (older plans only; the planner now sets the sheet aside at step 5): `steps/remove-leftover-after`.
 10. **Finish:** quote the plan's `finish` sentence. Face-up output: `steps/turn-pile-over` ("turn the whole pile over once, as one block"). Odd *N*: `steps/last-sheet-at-bottom`.
 11. If something is wrong, use Section 9, re-plan, and offer to re-print only the affected pages.
 
@@ -245,7 +245,7 @@ All images exist as `.svg` (vector, editable) and `.png` (2× raster). They have
 | `print_odd_normal` → `images/steps/print-odd-normal` | print pass 1, normal order |
 | `print_odd_reverse` → `images/steps/print-odd-reverse` | print pass 1, last page first |
 | `hold_readable` → `images/steps/hold-readable` | normalise: printed side toward you, text upright |
-| `set_aside_last_sheet_before` → `images/steps/set-aside-last-sheet-before` | odd *N* + reverse pass 2 |
+| `set_aside_last_sheet_before` → `images/steps/set-aside-last-sheet-before` | odd *N*, before the reload |
 | `move_keep` → `images/steps/move-keep` | no flip |
 | `move_book_flip` → `images/steps/move-book-flip` | turn over left ↔ right |
 | `move_calendar_flip` → `images/steps/move-calendar-flip` | turn over top edge away and down |
@@ -254,12 +254,12 @@ All images exist as `.svg` (vector, editable) and `.png` (2× raster). They have
 | `load_flat_tray` → `images/steps/load-flat-tray` | tip away onto flat tray, top edge in |
 | `print_even_normal` → `images/steps/print-even-normal` | pass 2, normal order |
 | `print_even_reverse` → `images/steps/print-even-reverse` | pass 2, reverse order |
-| `remove_leftover_after` → `images/steps/remove-leftover-after` | odd *N* + normal pass 2 |
+| `remove_leftover_after` → `images/steps/remove-leftover-after` | older plans: odd *N* + normal pass 2, taken out after |
 | `check_result` → `images/steps/check-result` | verify the first sheet |
 | `turn_pile_over` → `images/steps/turn-pile-over` | face-up output: turn the finished pile over once |
 | `last_sheet_at_bottom` → `images/steps/last-sheet-at-bottom` | odd *N*: the last sheet goes under the pile |
 
-The pictures that show a page number on the held stack (`hold-readable`, the four `move-*`, and `load-upright-tray-after-{calendar,book}-flip`) assume pass 1 came out with the last front on top. Each has a `-first` variant for a stack with page 1 on top (`top_page_when_held == 1`: the plan prints pass 1 last page first on a face-up printer, or first page first on a face-down one; the queue's own order does not matter, since the pass files undo it); `image_for(..., first_on_top=True)` and `step_images` pick it, and the CLI's `images` list already does.
+The pictures that show a page number on the held stack (`hold-readable`, the four `move-*`, and `load-upright-tray-after-{calendar,book}-flip`) assume pass 1 came out with the last front on top. Each has a `-first` variant for a stack with page 1 on top (`top_page_when_held == 1`: the plan prints pass 1 last page first on a face-up printer, or first page first on a face-down one; the queue's own order does not matter, since the pass files undo it); `image_for(..., first_on_top=True)` and `step_images` pick it, and the CLI's `images` list already does. After `set_aside_last_sheet_before`, a picture that would still show the set-aside page on top has an `-aside` variant showing the page now on top (`move-keep-aside`, `move-spin-180-aside`, the `-first-aside` flips and their loading pictures); `step_images` picks it for the steps after the set-aside.
 
 ### 10.4 Recipes (whole procedure, numbered strip)
 `images/recipes/recipe-{rear-feed-inkjet | cassette-laser-face-down | cassette-inkjet-face-up | manual-slot-laser-face-down}-{odd|even}-pages`. Use them when the printer matches an archetype and the user wants the overview. For other combinations, show the step images in sequence, or regenerate a strip with `tools/build_duplex_images.py` (`recipe(title, subtitle, plan.steps)`).

@@ -439,7 +439,7 @@ def c_parity():
     b += lines(
         320,
         144,
-        ["sheet 1 fed first → sheet 3 is never fed.", "It stays in the tray: just take it out."],
+        ["sheet 1 fed first → sheet 3 is never fed.", "Set it aside too: none stays in the tray."],
         15,
         MUTED,
         21,
@@ -453,7 +453,7 @@ def c_parity():
         60,
         296,
         [
-            "Odd page count + reverse second pass: take the lone last sheet out before",
+            "Odd page count, either order: set the lone last sheet aside before",
             "reloading, or add a blank page so the count is even.",
         ],
         16,
@@ -646,10 +646,11 @@ def s_hold_readable(first_on_top=False):
     )
 
 
-def s_move(m, first_on_top=False):
+def s_move(m, first_on_top=False, aside=False):
+    """``aside``: the last sheet (page 5) was set aside first, so page 3 shows where 5 would."""
     flip = m in ("book_flip", "calendar_flip")
     # a flip reverses the pile: the page that was at the bottom ends on top
-    art = pose(180, 60, m, 100, 140, label="1" if flip != first_on_top else "5")
+    art = pose(180, 60, m, 100, 140, label="1" if flip != first_on_top else ("3" if aside else "5"))
     title = {
         "keep": "Don’t flip it",
         "book_flip": "Flip it like a book page",
@@ -673,7 +674,7 @@ def s_move(m, first_on_top=False):
     return step(title, caps, art)
 
 
-def s_load_upright(move=None, first_on_top=False):
+def s_load_upright(move=None, first_on_top=False, aside=False):
     """The sheet as the user sees it when loading: blank side toward them, the printed side faintly through the
     paper exactly as the move left it (calendar flip: top bar at the bottom; book flip: mirrored left-right); the flip reversed the pile, so page 1 is on top (the last front when ``first_on_top``)."""
     ghost = {"calendar_flip": "scale(1 -1)", "book_flip": "scale(-1 1)"}.get(move)
@@ -681,7 +682,8 @@ def s_load_upright(move=None, first_on_top=False):
         art = sheet(130, 20, 100, 140, BACK)
     else:
         # the flip reversed the pile: page 1 is on top, unless page 1 was on top before the flip
-        art = page(130, 20, 100, 140, "5" if first_on_top else "1", back=True, tf=ghost, label_size=48)
+        last = "3" if aside else "5"  # page 5 set aside: page 3 is the last front left
+        art = page(130, 20, 100, 140, last if first_on_top else "1", back=True, tf=ghost, label_size=48)
         art += lines(240, 86, ["printed side,", "facing away"], 12, MUTED, 16)
     art += arrow(180, 168, 180, 206, BLUE, 3)
     art += f'<rect x="40" y="214" width="280" height="44" rx="8" fill="#fff" stroke="{INK}" stroke-width="1.6"/>'
@@ -812,6 +814,18 @@ FIRST_ON_TOP_FUNCS = {
 }
 
 
+# Pictures that, after the last sheet (page 5) is set aside, would still show it on top of the stack: each gets an
+# ``-aside`` variant with page 3 in its place; ``image_for(..., aside=True)`` picks it.
+ASIDE_FUNCS = {
+    "move-keep-aside": lambda: s_move("keep", aside=True),
+    "move-spin-180-aside": lambda: s_move("spin_180", aside=True),
+    "move-book-flip-first-aside": lambda: s_move("book_flip", True, aside=True),
+    "move-calendar-flip-first-aside": lambda: s_move("calendar_flip", True, aside=True),
+    "load-upright-tray-after-book-flip-first-aside": lambda: s_load_upright("book_flip", True, aside=True),
+    "load-upright-tray-after-calendar-flip-first-aside": lambda: s_load_upright("calendar_flip", True, aside=True),
+}
+
+
 def recipe(title, subtitle, steps):
     n = len(steps)
     w, h = 40 + n * 380, 540
@@ -824,9 +838,13 @@ def recipe(title, subtitle, steps):
     for i, sid in enumerate(steps):
         x = 30 + i * 380
         prev = steps[i - 1] if i else ""
-        inner = (
-            s_load_upright(prev[5:]) if sid == "load_upright_tray" and prev.startswith("move_") else STEP_FUNCS[sid]()
-        )
+        aside = "set_aside_last_sheet_before" in steps[:i]
+        if sid == "load_upright_tray" and prev.startswith("move_"):
+            inner = s_load_upright(prev[5:], aside=aside)
+        elif sid.startswith("move_"):
+            inner = s_move(sid[5:], aside=aside)
+        else:
+            inner = STEP_FUNCS[sid]()
         parts.append(inner.replace('<svg xmlns="http://www.w3.org/2000/svg" ', f'<svg x="{x}" y="120" ', 1))
         parts.append(
             f'<circle cx="{x + 330}" cy="150" r="18" fill="{INK}"/>' + t(x + 330, 157, i + 1, 18, 700, "middle", "#fff")
@@ -883,6 +901,8 @@ def main():
         save(f"steps/load-upright-tray-after-{mv.replace('_', '-')}-first", s_load_upright(mv, True))
     for sid, fn in FIRST_ON_TOP_FUNCS.items():
         save("steps/" + sid.replace("_", "-") + "-first", fn())
+    for name, fn in ASIDE_FUNCS.items():
+        save("steps/" + name, fn())
     for key, (title, sub) in RECIPES.items():
         arche = ARCHETYPES[key.replace("-", "_")]
         p = plan(arche, Document(5))
