@@ -62,6 +62,29 @@ def _pretool(cmd):
         "su root -c 'lp a.pdf'",
         "su - root -lc 'lpr a.pdf'",
         f"env --split-string='ipptool {TEST}'",
+        # review round 1
+        "env - lp a.pdf",
+        "env - PATH=/usr/bin lp a.pdf",
+        "script -qc 'lp a.pdf' /dev/null",
+        "script -qec 'lp a.pdf' /dev/null",
+        "runuser bob -lc 'lp a.pdf'",
+        "flock -xc 'lp a.pdf' /tmp/l",
+        f"I=ipp; ${{I}}tool {TEST}",
+        f"p=pp; i${{p}}tool {TEST}",
+        f"ipp\\\ntool {TEST}",
+        "l\\\np a.pdf",
+        "{ipptool,ipp://h/ipp/print,evil.test}",
+        f"ipp{{tool,}} {TEST}",
+        "find . -exec sudo lp {} \\;",
+        "find . -exec stdbuf -oL lp {} \\;",
+        "uv run xargs ipptool ipp://h/ipp/print < l",
+        "npx sudo lp a.pdf",
+        "sudo -iu root lp a.pdf",
+        "env -vS 'lp a.pdf'",
+        "env -S'lp a.pdf'",
+        # words xargs appends could add -d: a GET at a printer is refused too
+        "cat a | xargs -I{} curl http://printer.local:631/{}",
+        "SOFFICE=/usr/bin/soffice; $SOFFICE -p a.docx",
     ],
 )
 def test_a_route_is_seen_however_the_shell_spells_it(cmd):
@@ -80,6 +103,18 @@ def test_a_route_is_seen_however_the_shell_spells_it(cmd):
         "find . -name '*.pdf' | xargs ls -l",
         "$PAGER README.md",
         "ls /usr/bin/lp?stat",
+        # review round 1: a variable command name with a route only in an argument or a comment
+        '"$PYTHON" -m pytest -k lpr',
+        '"$PY" -m pytest tests/test_guard_routes.py -k ipptool',
+        'cd $REPO && "$PY" -m pytest -q  # lpr',
+        '"$HOME/.venv/bin/python" tools/check.py --printer lp',
+        "${EDITOR:-vi} docs/lp/notes.md",
+        "SOFFICE=/usr/bin/soffice; $SOFFICE --headless --convert-to pdf a.docx",
+        "$(command -v soffice) --convert-to pdf a.docx",
+        "ls *.pdf | xargs soffice --headless --convert-to pdf",
+        "[ -f a ] && echo ok",
+        "for f in *.pdf; do echo $f; done",
+        "which lp*",
     ],
 )
 def test_harmless_lines_still_pass(cmd):
@@ -92,3 +127,11 @@ def test_the_walk_names_the_wrappers_a_command_ran_under():
         (("flock",), ["sh", "-c", "lp a.pdf"]),
         ((), ["lp", "a.pdf"]),
     ]
+
+
+def test_a_long_line_with_a_bracket_is_passed_quickly():
+    import time
+
+    t = time.perf_counter()
+    assert _pretool("echo '[" + "x" * 300_000 + "'") is None
+    assert time.perf_counter() - t < 0.5

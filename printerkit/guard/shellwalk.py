@@ -137,11 +137,17 @@ def split_heredocs(command):
     return "".join(out), bodies
 
 
+#: What a ``$(...)`` or backtick substitution leaves in the line around it: one word the shell
+#: fills in, so ``$(echo lp) a.pdf`` stays one command whose name is not known.
+SUBSTITUTION = "$__substitution__"
+
+
 def scan(text):
     """``(text without comments, [bodies of $(...) and backticks])``, quote-aware.
 
     A ``#`` starts a comment only at the start of a word, outside quotes, as in bash.
-    Substitutions run inside double quotes too, so their bodies are collected there.
+    Substitutions run inside double quotes too, so their bodies are collected there; each
+    leaves :data:`SUBSTITUTION` in the text.
     """
     out, subs, i, n = [], [], 0, len(text)
     single = double = False
@@ -169,14 +175,14 @@ def scan(text):
                 depth += {"(": 1, ")": -1}.get(text[j], 0)
                 j += 1
             subs.append(text[i + 2 : j - 1])
-            out.append(text[i:j])
+            out.append(SUBSTITUTION)
             i = j
             continue
         elif c == "`":
             j = text.find("`", i + 1)
             j = n if j < 0 else j
             subs.append(text[i + 1 : j])
-            out.append(text[i : j + 1])
+            out.append(SUBSTITUTION)
             i = j + 1
             continue
         else:
@@ -218,6 +224,36 @@ def segments(text):
     return out
 
 
+def _flag(word, value_flags, strings=(), split=()):
+    """How a wrapper reads the flag ``word``: ``(kind, inline value or None)``.
+
+    ``kind`` is ``"string"`` (its value is a command line: ``flock -c``, ``su -lc``), ``"split"``
+    (``env -S``), ``"value"`` (it takes a value: the rest of the word, else the next word) or
+    ``"bare"``. Short flags are read letter by letter, as getopt does: ``sudo -iu root``.
+
+    >>> _flag("-iu", {"-u"}), _flag("-u0", {"-u"}), _flag("--user=x", {"--user"}), _flag("-qc", set(), {"-c"})
+    (('value', None), ('value', '0'), ('bare', None), ('string', None))
+    """
+    if word.startswith("--"):
+        key, eq, value = word.partition("=")
+        inline = value if eq else None
+        if key in strings:
+            return "string", inline
+        if key in split:
+            return "split", inline
+        return ("value", None) if key in value_flags and not eq else ("bare", None)
+    letters = word[1:]
+    for k, letter in enumerate(letters):
+        flag, rest = "-" + letter, letters[k + 1 :] or None
+        if flag in strings:
+            return "string", rest
+        if flag in split:
+            return "split", rest
+        if flag in value_flags:
+            return "value", rest
+    return "bare", None
+
+
 def _command_words(seg):
     """Strip leading assignments and wrappers (with their flags): ``(wrappers, the real command and its args)``.
 
@@ -236,27 +272,28 @@ def _command_words(seg):
             i += 1
             value_flags = WRAPPERS[name]
             strings = COMMAND_STRING_FLAGS.get(name, set())
+            split = {"-S", "--split-string"} if name == "env" else set()
             positionals = POSITIONALS.get(name, 0)
-            if name == "runuser" and not any(a in ("-u", "--user") or a.startswith("--user=") for a in seg[i:]):
+            if name == "runuser" and not _has_user_flag(seg[i:], value_flags):
                 positionals = 1  # `runuser [options] USER -c cmd`; with -u, the command follows
             while i < len(seg):
                 a = seg[i]
                 if a == "--":
                     i += 1
                     break
-                if a in strings or a.split("=", 1)[0] in strings:
-                    value = a.split("=", 1)[1] if "=" in a else (seg[i + 1] if i + 1 < len(seg) else "")
-                    return wrappers, ["sh", "-c", value]
-                split = name == "env" and (a in ("-S", "--split-string") or a.startswith("--split-string="))
-                if split and ("=" in a or i + 1 < len(seg)):  # env -S 'cmd args'
-                    line, rest = (a.split("=", 1)[1], seg[i + 1 :]) if "=" in a else (seg[i + 1], seg[i + 2 :])
-                    try:
-                        inner, words = _command_words(shlex.split(line) + rest)
-                    except ValueError:
-                        inner, words = _command_words(line.split() + rest)
-                    return wrappers + inner, words
-                if a.startswith("-") and len(a) > 1 or (name == "env" and ASSIGNMENT.match(a)):
-                    i += 2 if a in value_flags else 1
+                if a.startswith("-") or (name == "env" and ASSIGNMENT.match(a)):
+                    kind, inline = _flag(a, value_flags, strings, split) if a.startswith("-") else ("bare", None)
+                    if kind in ("string", "split"):
+                        line = inline if inline is not None else (seg[i + 1] if i + 1 < len(seg) else "")
+                        rest = seg[i + (1 if inline is not None else 2) :]
+                        if kind == "string":
+                            return wrappers, ["sh", "-c", line]
+                        try:  # env -S 'cmd args'
+                            inner, words = _command_words(shlex.split(line) + rest)
+                        except ValueError:
+                            inner, words = _command_words(line.split() + rest)
+                        return wrappers + inner, words
+                    i += 2 if kind == "value" and inline is None else 1
                 elif positionals:  # chrt's priority, taskset's mask, flock's file: then flags again
                     positionals -= 1
                     i += 1
@@ -267,6 +304,17 @@ def _command_words(seg):
         else:
             break
     return wrappers, seg[i:]
+
+
+def _has_user_flag(words, value_flags):
+    """Whether runuser's own flags (up to its first other word) hold ``-u`` / ``--user``."""
+    i = 0
+    while i < len(words) and words[i].startswith("-") and words[i] != "--":
+        if words[i] in ("-u", "--user") or words[i].startswith("--user="):
+            return True
+        kind, inline = _flag(words[i], value_flags)
+        i += 2 if kind == "value" and inline is None else 1
+    return False
 
 
 def _ssh_payload(args):
@@ -311,13 +359,12 @@ def walk(command, depth=0):
             for i, a in enumerate(args):
                 if re.match(r"^-[A-Za-z]*c$", a) and i + 1 < len(args):
                     out += walk(args[i + 1], depth + 1)
-        elif cmd in COMMAND_STRING_FLAGS:  # su -c 'cmd', script -c 'cmd'
-            flags = COMMAND_STRING_FLAGS[cmd]
+        elif cmd in COMMAND_STRING_FLAGS:  # su -c 'cmd', script -qc 'cmd'
             for i, a in enumerate(args):
-                if a.split("=", 1)[0] in flags and "=" in a:
-                    out += walk(a.split("=", 1)[1], depth + 1)
-                elif a in flags or (cmd == "su" and re.match(r"^-[A-Za-z]*c$", a)):
-                    out += walk(args[i + 1], depth + 1) if i + 1 < len(args) else []
+                kind, inline = _flag(a, set(), COMMAND_STRING_FLAGS[cmd]) if a.startswith("-") else ("", None)
+                if kind == "string":
+                    line = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
+                    out += walk(line, depth + 1)
         elif cmd == "eval":
             out += walk(" ".join(args), depth + 1)
         elif cmd == "ssh":
@@ -325,11 +372,14 @@ def walk(command, depth=0):
         elif cmd == "find":
             for i, a in enumerate(args):
                 if a in ("-exec", "-execdir", "-ok", "-okdir"):
-                    out.append((wrappers + ("find",), args[i + 1 :]))
+                    inner, run = _command_words(args[i + 1 :])
+                    if run:
+                        out.append((wrappers + ("find", *inner), run))
         elif cmd in RUNNERS:
             rest = [w for w in args if not w.startswith("-")]
             if rest and rest[0] == "run":
                 rest = rest[1:]
-            if rest:
-                out.append((wrappers, rest))
+            inner, run = _command_words(rest)
+            if run:
+                out.append((wrappers + tuple(inner), run))
     return out

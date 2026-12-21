@@ -672,8 +672,17 @@ ROUTE_NAMES = PRINT_ROUTES | {"ipptool", "soffice", "libreoffice", "lowriter"}
 #: Network tools that reach a printer's port or ``ipp://`` URI.
 NET_TOOLS = ("curl", "wget", "nc", "ncat")
 _PRINTER_ADDRESS = re.compile(r":(631|9100|515)\b|ipps?://")
-#: A command name the shell finishes building: a variable, a substitution, a glob.
-_BUILT = re.compile(r"[$`*?\[]")
+#: A command name the shell finishes building: a variable, a substitution, a glob, a brace list.
+_BUILT = re.compile(r"[$`*?\[{]")
+#: The parts of a name made of variables or substitutions, matched as ``*``.
+_DYNAMIC = re.compile(r"\$\{[^}]*\}|\$\w+|`[^`]*`")
+_GLOB_CHARS = re.compile(r"[*?]|\[[^\]]*\]")
+#: Longer words are not matched as globs on the fast path (fnmatch on a huge word is slow).
+MAX_GLOB_WORD = 256
+_NAMES_A_ROUTE = re.compile(
+    r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
+    r"rules\.json|printers\.json)\b"
+)
 GUARDED_SUBCOMMANDS = {"print", "maintain", "rules", "resume", "approve", "guard"}
 
 
@@ -752,29 +761,82 @@ def other_route(words: list, *, fed: bool = False) -> str:
     return ""
 
 
-def built_route(word: str, mentioned: set) -> str:
-    """A route to a printer that the command name ``word`` may become once the shell builds it, or ''.
+def built_forms(words: list, named: set) -> list:
+    """The commands ``words`` may be once the shell builds its command name: each a list of words
+    to judge with :func:`other_route`, its real arguments kept.
 
-    A glob is matched against the route names (``/usr/bin/ippto?l``); a variable or a substitution
-    (``$I``, ``$(echo ipptool)``) is refused when the command line names a route anywhere
-    (``mentioned``), since the walk cannot know what it holds.
+    A glob or a name partly made of variables is matched against the route names
+    (``/usr/bin/ippto?l``, ``${I}tool``); a brace list is expanded (``{ipptool,ipp://h/p,x}``);
+    a name made only of a variable or a substitution (``$I``, ``$(echo lp)``) may be any route the
+    line spells out where the shell would take it from (``named``: :func:`routes_named`).
 
-    >>> built_route("/usr/bin/ippto?l", set()), built_route("$I", {"ipptool"}), built_route("$EDITOR", set())
-    ('ipptool', 'ipptool', '')
+    >>> built_forms(["/usr/bin/ippto?l", "ipp://h/p"], set()), built_forms(["$I", "x"], {"lp"})
+    ([['ipptool', 'ipp://h/p']], [['lp', 'x']])
+    >>> built_forms(["${EDITOR:-vi}", "notes-on-lpr.md"], set()), built_forms(["lp", "a.pdf"], set())
+    ([], [])
     """
+    word, args = words[0], words[1:]
     if not _BUILT.search(word):
-        return ""
-    name = os.path.basename(word)
-    if "$" not in word and "`" not in word:
-        return next((r for r in sorted(ROUTE_NAMES) if fnmatch.fnmatchcase(r, name)), "")
-    return min(mentioned, default="")
+        return []
+    expanded = _braces(word)
+    pattern = _DYNAMIC.sub("*", os.path.basename(expanded[0]))
+    if _GLOB_CHARS.sub("", pattern):  # some of the name is spelled out: match it
+        routes = {r for r in ROUTE_NAMES if fnmatch.fnmatchcase(r, pattern)}
+    else:
+        routes = named
+    return [[r, *expanded[1:], *args] for r in sorted(routes)]
+
+
+def _braces(word: str) -> list:
+    """The words one brace list makes (``ipp{tool,}`` is ``ipptool ipp``); ``[word]`` without one."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if not m:
+        return [word]
+    return [w for w in (word[: m.start()] + alt + word[m.end() :] for alt in m.group(1).split(",")) if w]
+
+
+def as_read(command: str) -> str:
+    """``command`` as the shell reads its words: no line continuations, quotes or backslashes
+    (``ipp''tool``, ``l\\p`` and ``l\\<newline>p`` are ``ipptool`` and ``lp``)."""
+    return re.sub(r"[\\'\"]", "", re.sub(r"\\\n", "", command))
 
 
 def routes_named(command: str) -> set:
-    """The route names a command line spells out anywhere once quotes and backslashes are gone
-    (``ipp''tool``, ``l\\p``, ``I=ipptool``), as whole names: ``notes-on-lpr.md`` names none."""
-    plain = re.sub(r"[\\'\"]", "", command)
-    return set(re.split(r"[^\w.+-]+", plain)) & ROUTE_NAMES
+    """The route names a command line hands the shell as a value: in an assignment (``I=ipptool``)
+    or a substitution (``$(command -v soffice)``). An argument, a path part or a comment naming
+    one (``pytest -k lpr``) does not count.
+
+    >>> sorted(routes_named("I=/usr/bin/ipptool; $I x")), routes_named("$PY -m pytest -k lpr  # lp")
+    (['ipptool'], set())
+    """
+    from .shellwalk import scan, split_heredocs
+
+    values = re.findall(r"(?:^|[\s;&|(])[A-Za-z_]\w*=([^\s;&|()]+)", as_read(command))
+    subs = scan(split_heredocs(command)[0])[1]
+    named = {os.path.basename(v) for v in values}
+    for sub in subs:
+        named |= {os.path.basename(w) for w in as_read(sub).split()}
+    return named & ROUTE_NAMES
+
+
+def _may_reach_a_printer(command: str) -> bool:
+    """The hook's fast path: whether the line may name a route, the printerkit CLI or its files.
+
+    Read as the shell reads its words (:func:`as_read`, and ``env -S'lp x'`` split after
+    ``-S``), or with a word the shell builds that may match a route name (``/usr/bin/ippto?l``,
+    ``${I}tool``, ``ipp{tool,}``). Linear in the line; words over :data:`MAX_GLOB_WORD` are not
+    matched as patterns (fnmatch on a huge word is slow).
+    """
+    plain = re.sub(r"(^|\s)(-[A-Za-z]*S)", r"\1\2 ", as_read(command))
+    if _NAMES_A_ROUTE.search(plain):
+        return True
+    for m in re.finditer(r"[^\s;&|()'\"<>]+", command):
+        tok = m.group()
+        if len(tok) <= MAX_GLOB_WORD and _BUILT.search(tok):
+            pattern = _DYNAMIC.sub("*", os.path.basename(_braces(tok)[0]))
+            if _GLOB_CHARS.sub("", pattern) and any(fnmatch.fnmatchcase(r, pattern) for r in ROUTE_NAMES):
+                return True
+    return False
 
 
 #: ipptool's own read-only test files. Only CUPS's copies count: ipptool looks in the current
@@ -879,12 +941,8 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
                 "/abs/path/file.pdf. Do not use another print tool."
             )
         return None
-    command = tin.get("command") or ""
-    if not re.search(
-        r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
-        r"rules\.json|printers\.json)\b",
-        re.sub(r"[\\'\"]", "", command),  # as the shell reads it: ipp''tool is ipptool
-    ) and not re.search(r"[*?\[]", command):  # a glob may name a route: /usr/bin/ippto?l
+    command = re.sub(r"\\\n", "", tin.get("command") or "")  # a line continuation joins words
+    if not _may_reach_a_printer(command):
         return None  # fast path: nothing printer-related
     if re.search(
         r"printerkit/(rules|printers)\.json|printerkit/(grants|pending|turns|paused)\b", command
@@ -895,10 +953,11 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         )
     walked = shellwalk.walk(command)
     cmds = [words for _, words in walked]
-    mentioned = routes_named(command)
+    named = routes_named(command)
     for wrappers, words in walked:
         fed = bool(shellwalk.FEEDERS & set(wrappers))
-        route = (other_route(words, fed=fed) or built_route(words[0], mentioned)) if words else ""
+        forms = [words, *built_forms(words, named)] if words else []
+        route = next((r for r in (other_route(f, fed=fed) for f in forms) if r), "")
         if route:
             return _deny(
                 f"printerkit: blocked [other_route - {route}]. Agents print with: printerkit print "
