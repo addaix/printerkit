@@ -122,6 +122,8 @@ def test_a_pile_that_is_not_collated_gets_its_last_sheet_back_next_to_the_one_be
         else:  # last sheets first: n | n-2 n-1 ...
             assert r.reading[:3] == [n, n - 2, n - 1], r.reading
             assert "last_sheet_on_top" in p.steps and "on top of the pile" in finish_text(p, n)
+        # placed before the pile is sorted, or it lands on top of page 1 (#31 review)
+        assert finish_text(p, n).startswith(f"First put the sheet with page {n} ")
 
 
 # ------------------------------------------------------------------ calibration
