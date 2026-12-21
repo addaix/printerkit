@@ -354,14 +354,20 @@ def finish_text(p: DuplexPlan, n_pages: int) -> str:
     'Turn the whole pile over once, as one block: page 1 is then on top and every page is in order.'
     >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5)), 5)
     'The pile is in order as it comes out, page 1 on top. Then put the sheet with page 5 (nothing on its back) under the pile, printed side up.'
+    >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5), first_pass_reversed=True), 5)[:111]
+    'First put the sheet with page 5 (nothing on its back) on top of the pile, printed side up, next to the sheet wi'
     """
     if not p.collated:
         text = "The pile will not be in reading order: put the sheets in order by hand (or re-plan without forcing the first-pass order)."
         if n_pages % 2:  # first, so the sheet is placed before the pile is sorted (#31 review)
-            where = "on top of" if "last_sheet_on_top" in p.steps else "under"
+            on_top = "last_sheet_on_top" in p.steps
             text = (
-                f"First put the sheet with page {n_pages} (nothing on its back) {where} the pile,"
-                f" printed side up, next to the sheet with page {n_pages - 1}. " + text
+                f"First put the sheet with page {n_pages} (nothing on its back)"
+                f" {'on top of' if on_top else 'under'} the pile, printed side up, next to the"
+                f" sheet with pages {n_pages - 2} and {n_pages - 1}"
+                + ("" if on_top else ": it is the right way up, leave it so when you turn the others over")
+                + ". "
+                + text
             )
         return text
     if p.turn_pile_over:
