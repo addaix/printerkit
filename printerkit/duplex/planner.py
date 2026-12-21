@@ -241,8 +241,13 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
     turn = collated and printer.output_face_up
     if turn:
         steps.append("turn_pile_over")
-    if collated and odd:
-        steps.append("last_sheet_at_bottom")
+    if odd:
+        # where the sheet with the last page goes back: next to the sheet with page N-1. A
+        # collated pile and a pile left with its backs up (face-up output, not turned: 2 1,
+        # 4 3, ...) end with that sheet: under the pile. A face-down pile that is not
+        # collated has its sheets last first (5 6, 3 4, 1 2): on top (#28).
+        at_bottom = collated or printer.output_face_up
+        steps.append("last_sheet_at_bottom" if at_bottom else "last_sheet_on_top")
 
     notes = []
     if not collated:

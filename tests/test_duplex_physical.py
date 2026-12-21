@@ -103,6 +103,27 @@ def test_forced_first_pass_still_gets_the_backs_right(pp, forced):
         assert p.collated == (r.reading == list(range(1, n + 1)))
 
 
+@pytest.mark.parametrize("pp", ALL_PATHS, ids=str)
+@pytest.mark.parametrize("binding", ["long", "short"])
+def test_a_pile_that_is_not_collated_gets_its_last_sheet_back_next_to_the_one_before(pp, binding):
+    """#28: with pass 1's order forced against collation, an odd count's set-aside sheet was
+    never put back. It goes next to the sheet with page N-1: under a pile left backs up
+    (2 1, 4 3, ...), on top of a face-down one (5 6, 3 4, 1 2)."""
+    forced = plan(pp, Document(2)).first_pass_order == "normal"  # the order that breaks collation
+    for n in (3, 5, 7, 11):
+        p = plan(pp, Document(n, binding=binding), first_pass_reversed=forced)
+        assert not p.collated
+        r = run_plan(pp, p, n, binding=binding)
+        assert r.backs_ok and not r.problems, (n, r.problems)
+        assert sorted(r.reading) == list(range(1, n + 1))
+        if pp.output_face_up:  # backs up: ... n-1 n-2 | n
+            assert r.reading[-3:] == [n - 1, n - 2, n], r.reading
+            assert "last_sheet_at_bottom" in p.steps and "under the pile" in finish_text(p, n)
+        else:  # last sheets first: n | n-2 n-1 ...
+            assert r.reading[:3] == [n, n - 2, n - 1], r.reading
+            assert "last_sheet_on_top" in p.steps and "on top of the pile" in finish_text(p, n)
+
+
 # ------------------------------------------------------------------ calibration
 
 

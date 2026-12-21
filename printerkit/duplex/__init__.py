@@ -356,7 +356,14 @@ def finish_text(p: DuplexPlan, n_pages: int) -> str:
     'The pile is in order as it comes out, page 1 on top. Then put the sheet with page 5 (nothing on its back) under the pile, printed side up.'
     """
     if not p.collated:
-        return "The pile will not be in reading order: put the sheets in order by hand (or re-plan without forcing the first-pass order)."
+        text = "The pile will not be in reading order: put the sheets in order by hand (or re-plan without forcing the first-pass order)."
+        if n_pages % 2:
+            where = "on top of" if "last_sheet_on_top" in p.steps else "under"
+            text += (
+                f" The sheet with page {n_pages} (nothing on its back) goes {where} the pile,"
+                f" printed side up, next to the sheet with page {n_pages - 1}."
+            )
+        return text
     if p.turn_pile_over:
         text = "Turn the whole pile over once, as one block: page 1 is then on top and every page is in order."
     else:

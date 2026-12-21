@@ -161,6 +161,8 @@ def run_plan(printer, p, n_pages: int, *, binding: str = "long") -> Outcome:
         pile = turn_over(pile)
     if "last_sheet_at_bottom" in p.steps and aside is not None:
         pile = pile + [(aside, aside.front_side())]
+    elif "last_sheet_on_top" in p.steps and aside is not None:
+        pile = [(aside, aside.front_side())] + pile
     elif aside is not None:
         problems.append("the leftover sheet is never put back")
 
