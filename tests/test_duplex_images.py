@@ -124,9 +124,13 @@ def test_every_png_is_its_svg_drawn_at_twice_the_size():
     import re
     import struct
 
-    images = Path(step_images(["check_result"], fmt="svg")[0]).parents[1]
-    for svg in images.rglob("*.svg"):
-        w, h = (float(x) for x in re.search(r'width="([\d.]+)" height="([\d.]+)"', svg.read_text()).groups())
+    from printerkit.duplex import IMAGES
+
+    for svg in IMAGES.rglob("*.svg"):
+        root = re.search(r"<svg [^>]*>", svg.read_text())[0]
+        size = [re.search(rf'\b{k}="([\d.]+)"', root) for k in ("width", "height")]
+        assert all(size), svg.name
+        w, h = (float(m[1]) for m in size)
         header = svg.with_suffix(".png").read_bytes()[16:24]  # the IHDR chunk's width and height
         assert struct.unpack(">II", header) == (2 * w, 2 * h), svg.name
 
