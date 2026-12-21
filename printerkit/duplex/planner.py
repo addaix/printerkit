@@ -87,6 +87,9 @@ _COMPOSE = {
     "spin_180": {"keep": "spin_180", "book_flip": "calendar_flip", "calendar_flip": "book_flip", "spin_180": "keep"},
 }
 
+#: the pages one sheet holds, a front and a back
+PAGES_PER_SHEET = 2
+
 
 def compose(a: Move, b: Move) -> Move:
     """Compose two sheet moves (Klein four-group V4 = Z2 x Z2).
@@ -238,7 +241,9 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
         steps.append("set_aside_last_sheet_before")
     steps += [f"move_{move}", f"load_{printer.tray}_tray", f"print_even_{second}"]
     steps.append("check_result")
-    collated = second == collated_second_pass(printer)
+    in_order = second == collated_second_pass(printer)
+    # one sheet reads in order whichever order it was printed in: no note, no sorting (#34)
+    collated = in_order or doc.n_pages <= PAGES_PER_SHEET
     # face-up output is turned over whether or not it is collated: one that is not then has its sheets last
     # first, fronts up, as a face-down pile's, and is sorted by dealing it into a new pile (#32 review: turning
     # each sheet over cannot be done inside a pile, and turns a lone sheet another way than the rest)
@@ -250,7 +255,7 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
         # collated pile ends with that sheet: under the pile. One that is not collated has
         # its sheets last first (5 6, 3 4, 1 2), face-up output once turned over: on top
         # (#28, #32).
-        at_bottom = collated
+        at_bottom = in_order
         steps.append("last_sheet_at_bottom" if at_bottom else "last_sheet_on_top")
 
     notes = []
