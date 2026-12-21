@@ -846,14 +846,14 @@ def _first_values(values: frozenset) -> tuple:
 
 
 def bindings(command: str) -> dict:
-    """Every value the command line gives each variable, wherever (:func:`shellwalk.walk_bound`
-    says which hold where each command runs): ``X=v``, ``for X in a b``, ``read X <<< v``,
-    ``${X:=v}`` (a substitution kept as its word, :func:`shellwalk.substitution_word`). Words in
-    quotes are data: ``git commit -m "for c in lp"`` gives ``c`` nothing.
+    """Every value the command line gives each variable, anywhere on it (:func:`shellwalk.all_bindings`):
+    ``X=v`` (``export X=v``, ``env X=v cmd`` too), ``for X in a b``, ``read X <<< v``, ``${X:=v}``
+    (a substitution kept as its word, :func:`shellwalk.substitution_word`). Words in quotes are
+    data: ``git commit -m "for c in lp"`` gives ``c`` nothing.
 
     >>> b = bindings("for c in lp lpr; do $c a.pdf; done; I=$(command -v ipptool)")
-    >>> sorted(b["c"]), b["I"] == {shellwalk.substitution_word("command -v ipptool")}
-    (['lp', 'lpr'], True)
+    >>> sorted(b["c"]), [shellwalk.substitution_body(w) for w in b["I"]]
+    (['lp', 'lpr'], ['command -v ipptool'])
     """
     return {name: set(values) for name, values in shellwalk.all_bindings(command).items()}
 

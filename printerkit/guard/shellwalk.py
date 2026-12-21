@@ -18,7 +18,6 @@ its arguments needs to know when ``xargs`` or ``parallel`` append more from thei
 [((), ['echo', 'x']), (('stdbuf', 'xargs'), ['ipptool', 'ipp://p/ipp/print'])]
 """
 
-import hashlib
 import os
 import re
 import shlex
@@ -149,28 +148,25 @@ def split_heredocs(command):
 
 
 #: What a ``$(...)`` or backtick substitution leaves in the line around it: one word the shell
-#: fills in, so ``$(echo lp) a.pdf`` stays one command. The word is short and names its body by
-#: a hash, so a reader can tell what it may print (:func:`substitution_body`). (It carried the
+#: fills in, so ``$(echo lp) a.pdf`` stays one command. The word is short and numbers its body,
+#: so a reader can tell what it may print (:func:`substitution_body`). (It carried the
 #: body in hex before #25: a 270 KB ``--body "$(cat <<'EOF' ...)"`` became a 540 KB word that
 #: shlex reads a character at a time.)
 _SUBSTITUTION = re.compile(r"\$__sub_([0-9a-f]*)__")
-_SUBSTITUTION_HASH_CHARS = 16
-#: The bodies of the substitution words made in this process, by hash; a hook call reads one
-#: command line, so this stays small (bounded for a long-lived caller).
+#: The bodies of the substitution words made since the last top-level walk began, by number
+#: (short, and no two bodies share one). Never trimmed during a walk: a body dropped would read
+#: as unknown, and its printers would be missed.
 _BODIES: dict = {}
-MAX_REMEMBERED_BODIES = 4096
 
 
 def substitution_word(body):
     """The word a substitution of ``body`` leaves in the line.
 
     >>> w = substitution_word("echo lp")
-    >>> w.startswith("$__sub_") and len(w) == len("$__sub___") + 16, substitution_body(w)
+    >>> w.startswith("$__sub_") and len(w) < 20, substitution_body(w)
     (True, 'echo lp')
     """
-    key = hashlib.sha1(body.encode(errors="surrogatepass")).hexdigest()[:_SUBSTITUTION_HASH_CHARS]
-    if key not in _BODIES and len(_BODIES) >= MAX_REMEMBERED_BODIES:
-        _BODIES.pop(next(iter(_BODIES)))
+    key = format(len(_BODIES), "x")
     _BODIES[key] = body
     return "$__sub_" + key + "__"
 
@@ -373,131 +369,71 @@ def _ssh_payload(args):
 
 
 RUNNERS = {"uv", "uvx", "pipx", "poetry", "pdm", "hatch", "npx", "arch", "exec"}
-#: A runner's flags that take the next word as their value (``uv run --with x lp``).
-RUNNER_VALUE_FLAGS = {"--with", "--with-requirements", "--with-editable", "--python", "-p", "--project"}
-RUNNER_VALUE_FLAGS |= {"--directory", "--from", "--env-file", "--extra", "--group", "--index", "--package"}
-RUNNER_VALUE_FLAGS |= {"--spec", "--pip-args", "-e", "--env", "--cwd", "--config-file"}
-#: Words that open, continue or close a compound command; leading ones are read apart from the
-#: simple command they introduce (``then P=lp``, ``do $c a.pdf``).
-OPENERS = {"if", "while", "until", "case", "{", "select"}
-CLOSERS = {"fi", "esac", "done", "}"}
-CONTINUERS = {"then", "else", "elif", "do", "!"}
-#: A shell function definition: what it assigns happens whenever it is called, so no assignment
-#: on such a line replaces an earlier value.
-_FUNCTION = re.compile(r"(?:^|[\s;&|(])(?:function\s+[A-Za-z_][\w-]*|[A-Za-z_][\w-]*\s*\(\s*\))")
+#: Each runner's own flags that take the next word as their value (``uv run --with x lp``).
+RUNNER_VALUE_FLAGS = {
+    "uv": {"--with", "--with-requirements", "--with-editable", "--python", "-p", "--project"}
+    | {"--directory", "--from", "--env-file", "--extra", "--group", "--index", "--package"},
+    "uvx": {"--with", "--with-requirements", "--with-editable", "--python", "-p", "--from", "--index"},
+    "pipx": {"--spec", "--pip-args", "--python", "--index-url"},
+    "poetry": {"-P", "--project", "-C", "--directory"},
+    "pdm": {"-p", "--project", "-G", "--group"},
+    "hatch": {"-e", "--env"},
+    "npx": {"-p", "--package"},
+}
+#: Words that open, continue or close a compound command, read apart before a ``for``.
+KEYWORDS = {"if", "while", "until", "case", "{", "select", "fi", "esac", "done", "}"}
+KEYWORDS |= {"then", "else", "elif", "do", "!", "time"}
 _DEFAULT_ASSIGN = re.compile(r"\$\{([A-Za-z_]\w*):?=([^}]*)\}")
 #: A line that feeds a heredoc to a shell reading its input: ``sh <<EOF``, ``cat <<EOF | bash``.
 _SHELL_READS_INPUT = re.compile(
     r"(?:^|[\s;&|(])(?:/\S*/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]*[^c\s-])*\s*(?:$|[<|;&)])"
 )
+_NAME = re.compile(r"[A-Za-z_]\w*")
 
 
-class _Scope:
-    """The values each variable may hold at each simple command of one line, in order.
+def _bind(seg, acc):
+    """Add what one simple command's words give each variable to ``acc``. Every value counts,
+    wherever it is given on the line (a branch, a loop, ``export``, ``env``, a subshell): what
+    may run is never missed, at the cost of a value a later one replaces still counting."""
 
-    A ``for X in ...`` gives ``X`` exactly its words inside its body (and adds them after it);
-    an assignment made unconditionally, at the top level of a line with no function, replaces
-    the variable's values; any other assignment (in a branch, a loop, after ``&&``, before a
-    command, in a function's line) adds to them, so what may run is never missed.
-    """
+    def add(name, value):
+        acc.setdefault(name, set()).add(value)
 
-    def __init__(self, binds, *, functions=False):
-        self.binds = dict(binds)
-        self.functions = functions
-        self.stack = []  # open compound commands: a word, or ("for", name, before, values)
-
-    def _close(self):
-        if not self.stack:
-            return
-        top = self.stack.pop()
-        if isinstance(top, tuple):  # a for loop: after it, its values join what was there
-            _kind, name, before, values = top
-            self.binds[name] = before | values
-
-    def separator(self, tok):
-        for c in tok:
-            if c == "(":
-                self.stack.append("(")
-            elif c == ")" and self.stack and self.stack[-1] == "(":
-                self.stack.pop()
-
-    def enter(self, seg, sep):
-        """Read one simple command's words (``sep``: the separator before it, None at the start);
-        return the values in effect for it."""
-        i = 0
-        while i < len(seg) and seg[i] in OPENERS | CLOSERS | CONTINUERS:
-            w = seg[i]
-            if w in OPENERS:
-                self.stack.append(w)
-            elif w in CLOSERS:
-                self._close()
-            i += 1
-        rest = seg[i:]
-        conditional = bool(self.stack) or bool(set(sep or "") - {";", "\n"}) or self.functions
-        if rest[:1] in (["for"], ["select"]) and len(rest) > 1 and re.fullmatch(r"[A-Za-z_]\w*", rest[1]):
-            name = rest[1]
-            values = frozenset(rest[3:]) if rest[2:3] == ["in"] else frozenset({"*"})
-            before = self.binds.get(name, frozenset())
-            self.stack.append(("for", name, before, values))
-            self.binds[name] = values
-            return dict(self.binds)
-        j = 0
-        while j < len(rest) and ASSIGNMENT.match(rest[j]):
-            j += 1
-        for word in rest[:j]:
+    for word in seg:
+        if ASSIGNMENT.match(word):  # X=v, export X=v, env X=v cmd, sudo X=v cmd
             name, _, value = word.partition("=")
-            if j == len(rest) and not conditional:
-                self.binds[name] = frozenset({value})
-            else:
-                self.add(name, {value})
-        for word in rest:
-            for name, value in _DEFAULT_ASSIGN.findall(word):
-                self.add(name, {value})
-        after = rest[j:]
-        if after[:1] == ["read"] and "<<<" in after:
-            k = after.index("<<<")
-            value = after[k + 1 : k + 2]
-            for name in after[1:k]:
-                if re.fullmatch(r"[A-Za-z_]\w*", name):
-                    self.add(name, set(value) or {"*"})
-        return dict(self.binds)
-
-    def add(self, name, values):
-        self.binds[name] = self.binds.get(name, frozenset()) | frozenset(values)
-
-
-def _scoped_segments(text):
-    """``[(words, separator before)]`` for the simple commands in ``text`` (comments removed)."""
-    try:
-        toks = tokens(text)
-    except ValueError:
-        return [(line.split(), ";") for line in re.split(r"[;&|\n]", text)]
-    out, seg, seps = [], [], None
-    for tok in toks:
-        if _is_sep(tok):
-            if seg:
-                out.append((seg, seps))
-                seg, seps = [], tok
-            else:
-                seps = (seps or "") + tok
-        else:
-            seg.append(tok)
-    if seg:
-        out.append((seg, seps))
-    return out
+            add(name, value)
+        for name, value in _DEFAULT_ASSIGN.findall(word):
+            add(name, value)
+    i = 0
+    while i < len(seg) and seg[i] in KEYWORDS:
+        i += 1
+    rest = seg[i:]
+    if rest[:1] in (["for"], ["select"]) and len(rest) > 1 and _NAME.fullmatch(rest[1]):
+        for value in rest[3:] if rest[2:3] == ["in"] else ["*"]:
+            add(rest[1], value)
+    if rest[:1] == ["read"]:
+        for k, word in enumerate(rest):
+            if word.startswith("<<<"):
+                value = word[3:] or (rest[k + 1] if k + 1 < len(rest) else "*")
+                for name in rest[1:k]:
+                    if _NAME.fullmatch(name):
+                        add(name, value)
+                break
 
 
-def _runner_command(args):
+def _runner_command(cmd, args):
     """The command a runner runs: its own flags (with their values) and ``run`` dropped, the
     command's own flags kept (``uv run --with x python -m printerkit print a.pdf``).
 
-    >>> _runner_command(["run", "--with", "x", "lp", "-d", "Q", "a.pdf"])
+    >>> _runner_command("uv", ["run", "--with", "x", "lp", "-d", "Q", "a.pdf"])
     ['lp', '-d', 'Q', 'a.pdf']
     """
+    value_flags = RUNNER_VALUE_FLAGS.get(cmd, set())
 
     def skip_flags(k):
         while k < len(args) and args[k].startswith("-"):
-            k += 2 if args[k] in RUNNER_VALUE_FLAGS else 1
+            k += 2 if args[k] in value_flags else 1
         return k
 
     k = skip_flags(0)
@@ -517,105 +453,105 @@ def walk(command, depth=0):
     return [(wrappers, words) for wrappers, words, _binds in walk_bound(command, depth)]
 
 
-def walk_bound(command, depth=0, binds=None):
-    """:func:`walk`, each command with the values its variables may hold where it runs
-    (``{name: frozenset of values}``, :class:`_Scope`).
+def walk_bound(command, depth=0):
+    """:func:`walk`, each command with the values the line's variables may hold
+    (``{name: frozenset of values}``, the same mapping for every command: :func:`all_bindings`).
+    Quoted words are data: a commit message saying ``for c in lp`` gives ``c`` nothing.
 
-    >>> [sorted(b["c"]) for _, w, b in walk_bound("for c in ruff mypy; do $c .; done") if w[0] == "$c"]
-    [['mypy', 'ruff']]
-    >>> [sorted(b["T"]) for _, w, b in walk_bound("T=lp; T=ruff; $T check .") if w[0] == "$T"]
+    >>> [sorted(b["c"]) for _, w, b in walk_bound('git commit -m "for c in lp" && for c in ruff; do $c .; done') if w[0] == "$c"]
     [['ruff']]
     """
-    return _walk(command, depth, binds or {})[0]
+    if depth == 0:
+        _BODIES.clear()  # the bodies of this line's substitutions only
+    acc: dict = {}
+    found = _walk(command, depth, acc)
+    binds = {name: frozenset(values) for name, values in acc.items()}
+    return [(wrappers, words, binds) for wrappers, words in found]
 
 
 def all_bindings(command):
-    """Every value each variable holds where a command of ``command`` runs, or after it, as
-    ``{name: frozenset}`` (a value replaced before any command used it is not one).
+    """Every value ``command`` gives each variable, anywhere on the line, as ``{name: frozenset}``.
 
-    >>> b = all_bindings("T=lp; $T a; T=ruff; U=x; U=y")
-    >>> sorted(b["T"]), sorted(b["U"])
-    (['lp', 'ruff'], ['y'])
+    >>> b = all_bindings("T=lp; export U=x; T=ruff; read R <<<y")
+    >>> sorted(b["T"]), sorted(b["U"]), sorted(b["R"])
+    (['lp', 'ruff'], ['x'], ['y'])
     """
-    found, after = _walk(command, 0, {})
-    out = dict(after)
-    for _wrappers, _words, binds in found:
-        for name, values in binds.items():
-            out[name] = out.get(name, frozenset()) | values
-    return out
+    _BODIES.clear()
+    acc: dict = {}
+    _walk(command, 0, acc)
+    return {name: frozenset(values) for name, values in acc.items()}
 
 
-def _walk(command, depth, binds):
-    """``(the commands, as walk_bound gives them; the values each variable holds after them)``."""
+def _walk(command, depth, acc):
+    """The commands of ``command`` as :func:`walk` gives them; what it gives each variable is
+    added to ``acc`` (nested lines included: one mapping for the whole line)."""
     if not command or not command.strip() or depth > 4:
-        return [], binds
+        return []
     text, heredocs = split_heredocs(command)
     text, subs = scan(text)
     out = []
-    nested = {}
-
-    def inner(line, at):
-        """Walk a command line run from here; what it assigns may be seen after it (eval, or
-        read loosely: added, never replacing)."""
-        found, after = _walk(line, depth + 1, at)
-        for name, values in after.items():
-            nested[name] = nested.get(name, frozenset()) | values
-        return found
-
     for sub in subs:
-        out += inner(sub, binds)
+        out += _walk(sub, depth + 1, acc)
     for line, body, _quoted in heredocs:
         if _SHELL_READS_INPUT.search(line):  # sh <<'EOF' ... ; cat <<EOF | bash
-            out += inner(body, binds)
-    scope = _Scope(binds, functions=bool(_FUNCTION.search(text)))
-    previous = None
-    for seg, sep in _scoped_segments(text):
-        for tok in sep or "":
-            scope.separator(tok)
-        for name, values in nested.items():
-            scope.add(name, values)
-        nested.clear()
-        here = scope.enter(seg, sep)
-        wrappers, words = _command_words(seg)
-        if not words:
-            previous = None
+            out += _walk(body, depth + 1, acc)
+    try:
+        toks = tokens(text)
+    except ValueError:
+        toks = [t for part in re.split(r"([;&|\n]+)", text) for t in ([part] if _is_sep(part) else part.split())]
+    previous, seg, piped = None, [], False
+    for tok in [*toks, ";"]:
+        if not _is_sep(tok):
+            seg.append(tok)
             continue
-        wrappers = tuple(wrappers)
-        out.append((wrappers, words, here))
-        cmd, args = os.path.basename(words[0]), words[1:]
-        if cmd in SHELLS:
-            ran_string = False
-            for i, a in enumerate(args):
-                if re.match(r"^-[A-Za-z]*c$", a) and i + 1 < len(args):
-                    line = args[i + 2] if args[i + 1] == "--" and i + 2 < len(args) else args[i + 1]
-                    out += inner(line, here)
-                    ran_string = True
-            reads_input = not ran_string and not [a for a in args if not a.startswith("-")]
-            if reads_input and sep and sep.rstrip("\n").endswith("|") and previous:
-                p_cmd, p_args = os.path.basename(previous[0]), previous[1:]
-                if p_cmd in ("echo", "printf"):  # echo 'lp a.pdf' | sh
-                    out += inner(" ".join(a for a in p_args if not a.startswith("-")), here)
-        elif cmd in COMMAND_STRING_FLAGS:  # su -c 'cmd', script -qc 'cmd'
-            for i, a in enumerate(args):
-                kind, inline = _flag(a, set(), COMMAND_STRING_FLAGS[cmd]) if a.startswith("-") else ("", None)
-                if kind == "string":
-                    line = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
-                    out += inner(line, here)
-        elif cmd == "eval":
-            out += inner(" ".join(args), here)
-        elif cmd == "ssh":
-            out += inner(_ssh_payload(args), here)
-        elif cmd == "find":
-            for i, a in enumerate(args):
-                if a in ("-exec", "-execdir", "-ok", "-okdir"):
-                    inner_wrappers, run = _command_words(args[i + 1 :])
-                    if run:
-                        out.append((wrappers + ("find", *inner_wrappers), run, here))
-        elif cmd in RUNNERS:
-            inner_wrappers, run = _command_words(_runner_command(args))
-            if run:
-                out.append((wrappers + tuple(inner_wrappers), run, here))
-        previous = words
-    for name, values in nested.items():
-        scope.add(name, values)
-    return out, scope.binds
+        if seg:
+            out += _command(seg, previous if piped else None, depth, acc)
+            previous = seg
+        piped = tok.rstrip("\n").endswith("|")
+        seg = []
+    return out
+
+
+def _command(seg, fed_by, depth, acc):
+    """One simple command, and what it runs in turn; ``fed_by``: the words of the command piped
+    into it, if any."""
+    _bind(seg, acc)
+    wrappers, words = _command_words(seg)
+    if not words:
+        return []
+    wrappers = tuple(wrappers)
+    out = [(wrappers, words)]
+    cmd, args = os.path.basename(words[0]), words[1:]
+    if cmd in SHELLS:
+        ran_string = False
+        for i, a in enumerate(args):
+            if re.match(r"^-[A-Za-z]*c$", a) and i + 1 < len(args):
+                line = args[i + 2] if args[i + 1] == "--" and i + 2 < len(args) else args[i + 1]
+                out += _walk(line, depth + 1, acc)
+                ran_string = True
+        reads_input = not ran_string and not [a for a in args if not a.startswith("-")]
+        if reads_input and fed_by:
+            _feeder_wrappers, feeder = _command_words(fed_by)
+            if feeder and os.path.basename(feeder[0]) in ("echo", "printf"):  # echo 'lp a.pdf' | sh
+                out += _walk(" ".join(a for a in feeder[1:] if not a.startswith("-")), depth + 1, acc)
+    elif cmd in COMMAND_STRING_FLAGS:  # su -c 'cmd', script -qc 'cmd'
+        for i, a in enumerate(args):
+            kind, inline = _flag(a, set(), COMMAND_STRING_FLAGS[cmd]) if a.startswith("-") else ("", None)
+            if kind == "string":
+                line = inline if inline is not None else (args[i + 1] if i + 1 < len(args) else "")
+                out += _walk(line, depth + 1, acc)
+    elif cmd == "eval":
+        out += _walk(" ".join(args), depth + 1, acc)
+    elif cmd == "ssh":
+        out += _walk(_ssh_payload(args), depth + 1, acc)
+    elif cmd == "find":
+        for i, a in enumerate(args):
+            if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                inner, run = _command_words(args[i + 1 :])
+                if run:
+                    out.append((wrappers + ("find", *inner), run))
+    elif cmd in RUNNERS:
+        inner, run = _command_words(_runner_command(cmd, args))
+        if run:
+            out.append((wrappers + tuple(inner), run))
+    return out
