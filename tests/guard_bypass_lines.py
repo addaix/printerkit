@@ -81,3 +81,24 @@ BYPASS_LINES = [
     # a heredoc a shell reads, using a variable of the line
     "P=lp; sh <<EOF\n$P a.pdf\nEOF",
 ]
+
+#: Round 3: a path or empty value behind a decoy that matches a route only in part, and quoted
+#: text the line runs as code.
+BYPASS_LINES_3 = [
+    "A=/usr/bin/; A=c; B=lp; " + "; ".join(f"B=z{n}" for n in range(40)) + "; $A$B a.pdf",
+    "A=; A=c; B=lp; " + "; ".join(f"B=z{n}" for n in range(40)) + "; ${A}${B} a.pdf",
+    "A=./; A=s; B=lp; " + "; ".join(f"B=z{n}" for n in range(40)) + "; $A$B a.pdf",
+    "x='true; P=lp'; eval $x; $P a.pdf",
+    "x='true; P=lp'; eval \"$x\"; $P a.pdf",
+    "x='for c in lp; do :; done'; eval $x; $c a.pdf",
+    "x='read P <<< lp'; eval $x; $P a.pdf",
+    "echo 'true; P=lp' > f.sh; . ./f.sh; $P a.pdf",
+]
+#: Many distinct words over one large loop: each word's values are not sorted again.
+MANY_WORDS_OVER_MANY_VALUES = (
+    "for c in "
+    + " ".join(f"v{n}" for n in range(5000))
+    + " lp; do :; done; "
+    + "; ".join(f"${{c}}{n} x" for n in range(1000))
+    + "; $c a.pdf"
+)

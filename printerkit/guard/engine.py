@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import os
 import re
 import sys
@@ -832,27 +833,42 @@ def _expansions(word: str, binds: dict, depth: int = 0, memo: dict | None = None
         except ValueError:
             segs = []
         values = {a for w in segs if os.path.basename(w[0]) in PRINTERS for a in w[1:] if not a.startswith("-")}
-        values |= binds.get(sub[1:], set())  # the agent may name a variable so: __sub_0__=lp
+        values |= set(binds.get(sub[1:], ()))  # the agent may name a variable so: __sub_0__=lp
     else:
-        values = set(binds.get(name or bare, ()))
+        values = binds.get(name or bare, frozenset())  # the line's own set: its split is cached
         if op and op.lstrip(":") in ("-", "=") and default:
-            values |= {default}
+            values = frozenset(values) | {default}
     head, tail = word[: m.start()], word[m.end() :]
-    out = set()
-    for value in sorted(values or {"*"}, key=lambda v: _route_first(head + v + tail)):
-        out |= _expansions(head + value + tail, binds, depth + 1, memo)
-        if len(out) >= MAX_EXPANSIONS:
+    helpful, rest = _split_values(frozenset(values))
+    out, made_route = set(), False
+    for value in [*sorted(helpful, key=lambda v: _route_first(head + v + tail)), *rest]:
+        got = _expansions(head + value + tail, binds, depth + 1, memo)
+        out |= got
+        made_route = made_route or any(not _route_first(g)[0] for g in got)
+        if len(out) >= MAX_EXPANSIONS and (made_route or len(out) >= MAX_EXPANSIONS * 4):
             break
     memo[word, depth] = set(sorted(out, key=_route_first)[:MAX_EXPANSIONS])
     return memo[word, depth]
 
 
+@functools.lru_cache(maxsize=256)
+def _split_values(values: frozenset) -> tuple:
+    """``(values that may help make a route name, the others in order)``, worked out once per
+    set (5000 loop values over 1000 words, #25): a value helps when it holds a path, a space, a
+    glob, a variable, or a piece of a route name (``l``, ``ipp``), or is empty."""
+    helpful, rest = [], []
+    for v in sorted(values or {"*"}):
+        helps = not v or _BUILT.search(v) or "/" in v or " " in v or any(v in r for r in ROUTE_NAMES)
+        (helpful if helps else rest).append(v)
+    return tuple(helpful), tuple(rest)
+
+
 def _route_first(made: str) -> tuple:
     """A sort key that puts first the words whose command name may be a route (the variables
-    still in them read as ``*``): ``lp`` before ``a0``, ``$A`` and ``*``."""
+    still in them read as ``*``): ``lp``, ``l*``, ``$A$B`` before ``a0``."""
     pieces = _REF.sub("*", made).split()
-    name = os.path.basename(pieces[0]) if pieces else ""
-    if not _GLOB_CHARS.sub("", name) or len(name) > MAX_GLOB_WORD:
+    name = os.path.basename(pieces[0]) if pieces else "*"
+    if len(name) > MAX_GLOB_WORD:
         return (True, made)
     if not _BUILT.search(name):
         return (name not in ROUTE_NAMES, made)

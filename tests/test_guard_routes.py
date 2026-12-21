@@ -4,7 +4,14 @@ reads from its input, command names the shell builds, and wrappers with their lo
 import time
 
 import pytest
-from guard_bypass_lines import BYPASS_LINES, BYPASS_LINES_2, MANY_VARIABLES, PARENS_LINE
+from guard_bypass_lines import (
+    BYPASS_LINES,
+    BYPASS_LINES_2,
+    BYPASS_LINES_3,
+    MANY_VARIABLES,
+    MANY_WORDS_OVER_MANY_VALUES,
+    PARENS_LINE,
+)
 
 from printerkit.guard import engine, shellwalk
 
@@ -243,7 +250,7 @@ def test_a_refusal_names_a_substitution_as_it_was_written():
     assert "__sub_" not in out
 
 
-@pytest.mark.parametrize("cmd", BYPASS_LINES + BYPASS_LINES_2, ids=lambda c: c[:60])
+@pytest.mark.parametrize("cmd", BYPASS_LINES + BYPASS_LINES_2 + BYPASS_LINES_3, ids=lambda c: c[:60])
 def test_lines_the_review_found_stay_refused(cmd):
     out = _pretool(cmd)
     assert out and "other_route" in str(out)
@@ -262,3 +269,10 @@ def test_many_variables_over_many_commands_are_judged_quickly():
     out = _pretool(MANY_VARIABLES)
     assert out and "other_route" in str(out)
     assert time.perf_counter() - t < 10.0  # linear: about 1 s; a copy per command took gigabytes
+
+
+def test_many_distinct_words_over_a_large_loop_are_judged_quickly():
+    t = time.perf_counter()
+    out = _pretool(MANY_WORDS_OVER_MANY_VALUES)
+    assert out and "other_route" in str(out)
+    assert time.perf_counter() - t < 10.0  # sorting the values again for each word took 15.8 s

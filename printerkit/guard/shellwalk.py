@@ -496,9 +496,7 @@ def walk_bound(command, depth=0):
     """
     if depth == 0:
         _BODIES.clear()  # the bodies of this line's substitutions only
-    acc: dict = {}
-    found = _walk(command, depth, acc)
-    binds = {name: frozenset(values) for name, values in acc.items()}
+    found, binds = _line_bindings(command, depth)
     return [(wrappers, words, binds) for wrappers, words in found]
 
 
@@ -510,9 +508,43 @@ def all_bindings(command):
     (['lp', 'ruff'], ['x'], ['y'])
     """
     _BODIES.clear()
+    return _line_bindings(command, 0)[1]
+
+
+def _bind_as_read(command, acc):
+    """Add to ``acc`` what ``command`` gives each variable once its quotes are removed, quoted
+    words included: for text the shell may yet run as code."""
+    plain = re.sub(r"[\\'\"]", "", command)
+    for part in re.split(r"[;&|()\n]+", plain):
+        words = part.split()
+        _bind(words, acc)
+        if words and ASSIGNMENT.match(words[0]):  # x='for c in lp' run as code: for c in lp
+            _bind([words[0].partition("=")[2], *words[1:]], acc)
+
+
+#: Commands that run a string or a file as code in the shell of the line (its values with it).
+_RUNS_TEXT_HERE = {"eval", ".", "source"}
+
+
+def _runs_text(found):
+    """Whether a walked command runs text the walk cannot see as code: ``eval $x``, ``. f.sh``,
+    ``sh -c "$x"``."""
+    for _wrappers, words in found:
+        cmd = os.path.basename(words[0]) if words else ""
+        if cmd in _RUNS_TEXT_HERE or (cmd in SHELLS and any(re.match(r"^-[A-Za-z]*c", a) for a in words[1:])):
+            return True
+    return False
+
+
+def _line_bindings(command, depth):
+    """``(the commands of command, what it gives each variable)``. Quoted words are data, unless
+    the line runs text as code (:func:`_runs_text`): then they give values too, as the text
+    run may be one of them (``x='P=lp'; eval $x``)."""
     acc: dict = {}
-    _walk(command, 0, acc)
-    return {name: frozenset(values) for name, values in acc.items()}
+    found = _walk(command, depth, acc)
+    if _runs_text(found):
+        _bind_as_read(command, acc)
+    return found, {name: frozenset(values) for name, values in acc.items()}
 
 
 def _walk(command, depth, acc):
@@ -521,9 +553,7 @@ def _walk(command, depth, acc):
     if not command or not command.strip():
         return []
     if depth > MAX_DEPTH:  # too deep to walk: its words still give values (eval 'eval ...P=lp')
-        plain = re.sub(r"[\\'\"]", "", command)
-        for part in re.split(r"[;&|()\n]+", plain):
-            _bind(part.split(), acc)
+        _bind_as_read(command, acc)
         return []
     text, heredocs = split_heredocs(command)
     text, subs = scan(text)
