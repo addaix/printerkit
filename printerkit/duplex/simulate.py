@@ -15,10 +15,11 @@ possible paper path, so the user's answers pick out the one their printer has.
 (True, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 
 The plan printerkit made before it checked the finished pile (pass 1 last page first): backs right, pile not.
+It comes out each sheet its back first (2 1, 4 3, ...); turned over once, its sheets are last first:
 
 >>> r = run_plan(pp, plan(pp, Document(10), first_pass_reversed=True), 10)
 >>> r.backs_ok, r.reading[:4]
-(True, [2, 1, 4, 3])
+(True, [9, 10, 7, 8])
 """
 
 from __future__ import annotations

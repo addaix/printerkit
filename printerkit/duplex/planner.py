@@ -139,7 +139,8 @@ class DuplexPlan:
 
     ``collated``: the finished pile is in reading order (after ``turn_pile_over``, if set).
     ``turn_pile_over``: face-up output leaves the last sheet on top, its back up; turning the whole pile over
-    once puts page 1 on top.
+    once puts page 1 on top. Not collated, face-up output leaves each sheet's back on top (2 1, 4 3, ...): turned
+    over once it is a face-down pile's, its sheets last first (5 6, 3 4, 1 2), sorted the same way (#32).
     """
 
     move: Move
@@ -238,15 +239,18 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
     steps += [f"move_{move}", f"load_{printer.tray}_tray", f"print_even_{second}"]
     steps.append("check_result")
     collated = second == collated_second_pass(printer)
-    turn = collated and printer.output_face_up
+    # face-up output is turned over whether or not it is collated: one that is not then has its sheets last
+    # first, fronts up, as a face-down pile's, and is sorted by dealing it into a new pile (#32 review: turning
+    # each sheet over cannot be done inside a pile, and turns a lone sheet another way than the rest)
+    turn = printer.output_face_up
     if turn:
         steps.append("turn_pile_over")
     if odd:
         # where the sheet with the last page goes back: next to the sheet with page N-1. A
-        # collated pile and a pile left with its backs up (face-up output, not turned: 2 1,
-        # 4 3, ...) end with that sheet: under the pile. A face-down pile that is not
-        # collated has its sheets last first (5 6, 3 4, 1 2): on top (#28).
-        at_bottom = collated or printer.output_face_up
+        # collated pile ends with that sheet: under the pile. One that is not collated has
+        # its sheets last first (5 6, 3 4, 1 2), face-up output once turned over: on top
+        # (#28, #32).
+        at_bottom = collated
         steps.append("last_sheet_at_bottom" if at_bottom else "last_sheet_on_top")
 
     notes = []
