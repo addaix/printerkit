@@ -162,3 +162,88 @@ def test_a_huge_command_word_is_judged_quickly(word):
     t = time.perf_counter()
     _pretool(word + " lp-notes.md")
     assert time.perf_counter() - t < 0.5
+
+
+# ------------------------------------------------------------------ #25
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # a value the walk reads whole, then splits into words, as the shell does
+        'P="${PRINT_CMD:-lpr -P office}"; $P a.pdf',
+        # assignments inside a substitution, a default assignment
+        "out=$(P=lp; $P a.pdf)",
+        ": ${P:=lp}; $P a.pdf",
+        # a heredoc or a line a shell reads as commands
+        "sh <<'EOF'\nlp a.pdf\nEOF",
+        "cat <<EOF | bash\nlp a.pdf\nEOF",
+        "echo 'lp a.pdf' | sh",
+        "bash -c -- 'lp a.pdf'",
+        # a printer's port without a colon, bash's /dev/tcp, a body flag with its value attached
+        "nc printer 9100 < a.pdf",
+        "cat a.pdf > /dev/tcp/printer/9100",
+        "curl -d@a.ipp http://printer.local:631/ipp/print",
+        "curl --json @a http://printer.local:631/ipp/print",
+        "curl -Fx=@a http://printer.local:631/ipp/print",
+        "lowriter -pt Office a.docx",
+        # wrappers, and a runner's flag values
+        "strace -f lp a.pdf",
+        "strace -o /tmp/t lp a.pdf",
+        "pkexec lp a.pdf",
+        "chroot / lp a.pdf",
+        "systemd-run --user lp a.pdf",
+        "systemd-run --unit x lp a.pdf",
+        "uv run --with x lp a.pdf",
+        # an assignment in a branch or after && adds a value, never replaces one
+        "P=lp; if [ -n x ]; then P=ruff; fi; $P a.pdf",
+        "P=lp && P=ruff || true; $P a.pdf",
+        "f() { P=lp; }; P=ruff; f; $P a.pdf",
+        'eval "P=lp"; $P a.pdf',
+    ],
+)
+def test_more_spellings_of_a_route_are_seen(cmd):
+    out = _pretool(cmd)
+    assert out and "other_route" in str(out), cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # #25: words in quotes are data, and a later value replaces an earlier one
+        'git commit -m "guard: for c in lp lpr is seen" && for c in ruff mypy; do $c .; done',
+        'for c in lp lpr; do grep -rn "$c" printerkit/; done; for c in ruff black; do $c --check .; done',
+        "TOOL=lp; TOOL=ruff; $TOOL check .",
+    ],
+)
+def test_a_value_given_elsewhere_does_not_make_a_command_a_route(cmd):
+    assert _pretool(cmd) is None, cmd
+
+
+def test_a_long_substitution_body_is_judged_quickly():
+    """#25: a substitution's word carried its body in hex, and shlex read it a character at a
+    time: 4.4 s for a 270 KB PR body."""
+    import time
+
+    body = ("Blocks lp, lpr and ipptool; " * 10_000)[:270_000]
+    cmd = f"gh pr create --body \"$(cat <<'EOF'\n{body}\nEOF\n)\" --title x"
+    t = time.perf_counter()
+    assert _pretool(cmd) is None
+    assert time.perf_counter() - t < 1.0
+
+
+def test_many_values_over_many_words_are_judged_quickly():
+    """#25: each word sorted all of its variable's values before keeping the first few."""
+    import time
+
+    values = " ".join(f"v{i}" for i in range(5000))
+    cmd = f"for c in {values}; do echo; done; " + "; ".join(["$c$c$c$c x"] * 2000)
+    t = time.perf_counter()
+    _pretool(cmd + " # lp")
+    assert time.perf_counter() - t < 3.0
+
+
+def test_a_refusal_names_a_substitution_as_it_was_written():
+    """#25: the message named the walk's placeholder instead of `$(...)`."""
+    out = str(_pretool('printerkit print "$(ls -t /tmp/*.pdf | head -1)"'))
+    assert "__sub_" not in out

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import os
 import re
 import sys
@@ -33,7 +34,7 @@ from pathlib import Path
 
 from ..util import PrinterkitError
 from . import rules as rules_mod
-from . import state
+from . import shellwalk, state
 from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
@@ -672,6 +673,12 @@ ROUTE_NAMES = PRINT_ROUTES | {"ipptool", "soffice", "libreoffice", "lowriter"}
 #: Network tools that reach a printer's port or ``ipp://`` URI.
 NET_TOOLS = ("curl", "wget", "nc", "ncat")
 _PRINTER_ADDRESS = re.compile(r":(631|9100|515)\b|ipps?://")
+#: A printer's port as a word of its own (``nc printer 9100``).
+PRINTER_PORTS = ("631", "9100", "515")
+#: bash's network redirection to a printer's port: ``cat a.pdf > /dev/tcp/printer/9100``.
+_DEV_TCP = re.compile(r"/dev/(?:tcp|udp)/[^/\s]+/(?:631|9100|515)\b")
+#: Flags of a network tool that send a body, with the value attached or not (``-d@a``, ``--json @a``).
+_SENDS_DATA = ("-d", "-F", "-T", "-X", "--data", "--json", "--form", "--upload-file", "--post", "--body", "--method")
 #: A command name the shell finishes building: a variable, a substitution, a glob, a brace list.
 _BUILT = re.compile(r"[$`*?\[{]")
 #: The parts of a name made of variables or substitutions, matched as ``*``.
@@ -716,6 +723,7 @@ def _shell_args(args: list) -> list:
             continue
         if _REDIRECT.match(a):
             continue
+        a = shellwalk.with_substitutions(a)  # a message names `$(...)`, not the walk's placeholder
         out.append(os.path.expanduser(os.path.expandvars(a)))
     return out
 
@@ -745,25 +753,24 @@ def other_route(words: list, *, fed: bool = False) -> str:
     """
     cmd = re.split(r"[<>]", os.path.basename(words[0]))[0]
     args = words[1:]
+    if any(_DEV_TCP.search(w) for w in words):
+        return "/dev/tcp"
     if fed and (cmd == "ipptool" or (cmd in NET_TOOLS and _PRINTER_ADDRESS.search(" ".join(args)))):
         return cmd
     if cmd in PRINT_ROUTES:
         if cmd in ("enscript", "a2ps") and any(a.startswith(("-o", "--output", "-p")) for a in args):
             return ""
         return cmd
-    if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
-        return "" if "--print-to-file" in args else cmd
+    if cmd in ("soffice", "libreoffice", "lowriter") and any(
+        a in ("-p", "--pt", "-pt", "--print-to-file", "-print-to-file") or a.startswith(("--pt=", "-pt=")) for a in args
+    ):
+        return "" if {"--print-to-file", "-print-to-file"} & set(args) else cmd
     if cmd == "ipptool" and not _ipptool_reads_only(args):
         return "ipptool"
-    if (
-        cmd in NET_TOOLS
-        and _PRINTER_ADDRESS.search(" ".join(args))
-        and any(
-            a in ("-d", "--data", "--data-binary", "-T", "--upload-file", "-F", "--form") or a.startswith("-X")
-            for a in args
-        )
-        | (cmd in ("nc", "ncat"))
-    ):
+    at_printer = _PRINTER_ADDRESS.search(" ".join(args)) or (
+        cmd in ("nc", "ncat") and any(a in PRINTER_PORTS for a in args)
+    )
+    if cmd in NET_TOOLS and at_printer and (cmd in ("nc", "ncat") or any(a.startswith(_SENDS_DATA) for a in args)):
         return cmd
     return ""
 
@@ -782,13 +789,18 @@ def built_forms(words: list, binds: dict) -> list:
     ([['ipptool', 'ipp://h/p']], [['lp', 'x']])
     >>> built_forms(["${EDITOR:-vi}", "notes-on-lpr.md"], {}), built_forms(["${P:-/usr/bin/lpr}"], {})
     ([], [['lpr']])
+    >>> built_forms(["$P", "a.pdf"], {"P": {"${PRINT_CMD:-lpr -P office}"}})
+    [['lpr', '-P', 'office', 'a.pdf']]
     """
     word, args = words[0], words[1:]
     if not _BUILT.search(word) or len(_SUB_WORD.sub("$S", word)) > MAX_GLOB_WORD:
         return []
     out = []
     for made in sorted(_expansions(word, binds)):
-        expanded = _braces(made)
+        pieces = made.split()  # an unquoted expansion is split into words: P="lpr -P office"
+        if not pieces:
+            continue
+        expanded = _braces(pieces[0]) + pieces[1:]
         name = os.path.basename(expanded[0])
         if not _GLOB_CHARS.sub("", name):
             continue  # nothing of the name is known
@@ -815,36 +827,35 @@ def _expansions(word: str, binds: dict, depth: int = 0) -> set:
             segs = []
         values = {a for w in segs if os.path.basename(w[0]) in PRINTERS for a in w[1:] if not a.startswith("-")}
     else:
-        values = set(binds.get(name or bare, ()))
+        values = frozenset(binds.get(name or bare, ()))
         if op and op.lstrip(":") in ("-", "=") and default:
-            values.add(default)
+            values |= {default}
     out = set()
-    for value in sorted(values or {"*"}):
+    for value in _first_values(frozenset(values or {"*"})):
         out |= _expansions(word[: m.start()] + value + word[m.end() :], binds, depth + 1)
         if len(out) >= MAX_EXPANSIONS:
             break
     return set(sorted(out)[:MAX_EXPANSIONS])
 
 
+@functools.lru_cache(maxsize=256)
+def _first_values(values: frozenset) -> tuple:
+    """The first :data:`MAX_EXPANSIONS` of ``values``, in order: worked out once per set, not on
+    every word that uses it (a loop of 5000 values over 2000 words took 12.6 s, #25)."""
+    return tuple(sorted(values)[:MAX_EXPANSIONS])
+
+
 def bindings(command: str) -> dict:
-    """The values a command line gives each variable: ``X=v``, ``for X in a b``, ``read X <<< v``
-    (a substitution kept as its word, :func:`shellwalk.substitution_word`).
+    """Every value the command line gives each variable, wherever (:func:`shellwalk.walk_bound`
+    says which hold where each command runs): ``X=v``, ``for X in a b``, ``read X <<< v``,
+    ``${X:=v}`` (a substitution kept as its word, :func:`shellwalk.substitution_word`). Words in
+    quotes are data: ``git commit -m "for c in lp"`` gives ``c`` nothing.
 
     >>> b = bindings("for c in lp lpr; do $c a.pdf; done; I=$(command -v ipptool)")
-    >>> sorted(b["c"]), b["I"] == {"$__sub_" + "command -v ipptool".encode().hex() + "__"}
+    >>> sorted(b["c"]), b["I"] == {shellwalk.substitution_word("command -v ipptool")}
     (['lp', 'lpr'], True)
     """
-    from .shellwalk import scan, split_heredocs
-
-    plain = as_read(scan(split_heredocs(command)[0])[0])
-    binds: dict = {}
-    for name, value in re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=([^\s;&|()]*)", plain):
-        binds.setdefault(name, set()).add(value)
-    for name, values in re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)", plain):
-        binds.setdefault(name, set()).update(values.split())
-    for name, value in re.findall(r"\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)\s*<<<\s*([^\s;&|()]+)", plain):
-        binds.setdefault(name, set()).add(value)
-    return binds
+    return {name: set(values) for name, values in shellwalk.all_bindings(command).items()}
 
 
 def _braces(word: str) -> list:
@@ -993,10 +1004,9 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
             "printerkit: blocked. The print rules and the guard's state are changed only through "
             "`printerkit` commands. Do not write them directly."
         )
-    walked = shellwalk.walk(command)
-    cmds = [words for _, words in walked]
-    binds = bindings(command)
-    for wrappers, words in walked:
+    walked = shellwalk.walk_bound(command)
+    cmds = [words for _, words, _ in walked]
+    for wrappers, words, binds in walked:  # the values its variables hold where it runs (#25)
         fed = bool(shellwalk.FEEDERS & set(wrappers))
         forms = [words, *built_forms(words, binds)] if words else []
         route = next((r for r in (other_route(f, fed=fed) for f in forms) if r), "")
