@@ -359,7 +359,7 @@ def finish_text(p: DuplexPlan, n_pages: int) -> str:
     >>> finish_text(plan(ARCHETYPES['rear_feed_inkjet'], Document(5), first_pass_reversed=True), 5)
     'Turn the whole pile over once, as one block. Then put the sheet with page 5 (nothing on its back) on top of the pile, printed side up, next to the sheet with pages 3 and 4. The pile will not be in reading order: deal the sheets one by one from the top into a new pile, without turning any over; page 1 is then on top (or re-plan without forcing the first-pass order).'
     """
-    if not p.collated and n_pages > 2:  # one sheet is in order once turned over, as a collated pile is
+    if not p.collated:  # one sheet is collated: in order once turned over, as a collated pile is (#34)
         # #32: what to do, from the pile's shape (simulate.run_plan): its sheets last first, fronts up (5 6, 3 4,
         # 1 2), face-up output once turned over; dealt one by one into a new pile, page 1 ends on top
         steps = ["Turn the whole pile over once, as one block."] if p.turn_pile_over else []

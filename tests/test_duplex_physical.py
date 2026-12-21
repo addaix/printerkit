@@ -170,13 +170,14 @@ def test_an_odd_last_sheet_is_set_aside_before_the_reload_never_left_in_the_tray
         _check(pp, n, binding, p)  # also: no sheet left in the tray, the set-aside one at an end of the stack
 
 
-@pytest.mark.parametrize("n", range(2, 10))
+@pytest.mark.parametrize("n", range(3, 10))  # one sheet is collated (#34): its own test below
 @pytest.mark.parametrize("binding", ["long", "short"])
 def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n, binding):
     """#32: "put the sheets in order by hand" said nothing of how. Now: the pile, turned over as one block for
     face-up output and with the sheet with the last page put on top, is dealt one by one into a new pile. Done
-    to the simulated pile it reads 1 to n. No sheet is turned on its own, so none ends the other way up from
-    the rest (#32 review: turned one by one, a lone page came out upside down with short-edge binding)."""
+    to the simulated pile it reads 1 to n. No sheet is turned on its own (#32 review: turned one by one, a
+    lone page came out upside down with short-edge binding). Which way up each sheet lies in the pile is not
+    simulated (``read_pile`` reads pages, not edges), so that part rests on the steps, not on this test (#34)."""
     seen = 0
     for (name, pp), forced in product(ARCHETYPES.items(), (True, False)):
         p = plan(pp, Document(n, binding=binding), first_pass_reversed=forced)
@@ -186,9 +187,6 @@ def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n, binding
         text = finish_text(p, n)
         r = run_plan(pp, p, n, binding=binding)
         assert r.backs_ok and not r.problems, (name, r.problems)
-        if n <= 2:  # one sheet: in order as it is, once turned over for face-up output
-            assert r.reading == [1, 2] and "deal" not in text, (name, text)
-            continue
         sheets = []  # the pages of each sheet, top side first, from the top of the pile
         for page in r.reading:
             if sheets and (sheets[-1][0] + 1) // 2 == (page + 1) // 2:
@@ -199,3 +197,17 @@ def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n, binding
         assert "over where it lies" not in text and "by hand" not in text
         assert [pg for s in sheets[::-1] for pg in s] == list(range(1, n + 1)), (name, forced, text)
     assert seen >= 2
+
+
+@pytest.mark.parametrize("binding", ["long", "short"])
+def test_one_sheet_is_collated_whichever_order_it_was_printed_in(binding):
+    """#34: with the order that breaks collation forced, one sheet got "the finished pile will not be in
+    reading order" while the finish text rightly said nothing of sorting."""
+    n = 2  # the fewest pages a manual duplex takes
+    for (name, pp), forced in product(ARCHETYPES.items(), (True, False)):
+        p = plan(pp, Document(n, binding=binding), first_pass_reversed=forced)
+        r = run_plan(pp, p, n, binding=binding)
+        assert p.collated and r.reading == list(range(1, n + 1)), (name, forced, r.reading)
+        assert r.backs_ok and not r.problems, (name, r.problems)
+        assert not any("reading order" in note for note in p.notes), (name, p.notes)
+        assert "deal" not in finish_text(p, n), name

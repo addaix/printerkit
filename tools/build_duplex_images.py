@@ -785,8 +785,9 @@ def s_last_sheet_at_bottom():
 
 
 def s_last_sheet_on_top():
-    """Odd page count, a face-down pile that is not collated (its sheets last first): the sheet
-    with the last page goes on top, next to the sheet with the page before it (#28)."""
+    """Odd page count, a pile that is not collated (its sheets last first; face-up output once
+    turned over): the sheet with the last page goes on top, next to the sheet with the page
+    before it (#28, #32)."""
     art = sheet(76, 112, 100, 140) + sheet(70, 106, 100, 140) + page(64, 100, 100, 140, "3", label_size=48)
     art += page(220, 40, 80, 112, "5", label_size=40) + qarrow(214, 80, 185, 45, 150, 92, ORANGE)
     return step(
