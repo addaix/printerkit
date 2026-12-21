@@ -89,7 +89,7 @@ def test_the_old_choice_was_uncollated():
     p = plan(pp, Document(10), first_pass_reversed=True)
     r = run_plan(pp, p, 10)
     assert r.backs_ok and not p.collated
-    assert r.reading[:4] == [2, 1, 4, 3]
+    assert r.reading[:4] == [9, 10, 7, 8]  # once turned over (#32): it was 2 1 4 3, each sheet its back first
     assert "not be in reading order" in finish_text(p, 10)
 
 
@@ -107,8 +107,8 @@ def test_forced_first_pass_still_gets_the_backs_right(pp, forced):
 @pytest.mark.parametrize("binding", ["long", "short"])
 def test_a_pile_that_is_not_collated_gets_its_last_sheet_back_next_to_the_one_before(pp, binding):
     """#28: with pass 1's order forced against collation, an odd count's set-aside sheet was
-    never put back. It goes next to the sheet with page N-1: under a pile left backs up
-    (2 1, 4 3, ...), on top of a face-down one (5 6, 3 4, 1 2)."""
+    never put back. It goes next to the sheet with page N-1: on top of a pile whose sheets come
+    last first (5 6, 3 4, 1 2), face-down output or face-up output once turned over (#32)."""
     forced = plan(pp, Document(2)).first_pass_order == "normal"  # the order that breaks collation
     for n in (3, 5, 7, 11):
         p = plan(pp, Document(n, binding=binding), first_pass_reversed=forced)
@@ -116,14 +116,13 @@ def test_a_pile_that_is_not_collated_gets_its_last_sheet_back_next_to_the_one_be
         r = run_plan(pp, p, n, binding=binding)
         assert r.backs_ok and not r.problems, (n, r.problems)
         assert sorted(r.reading) == list(range(1, n + 1))
-        if pp.output_face_up:  # backs up: ... n-1 n-2 | n
-            assert r.reading[-3:] == [n - 1, n - 2, n], r.reading
-            assert "last_sheet_at_bottom" in p.steps and "under the pile" in finish_text(p, n)
-        else:  # last sheets first: n | n-2 n-1 ...
-            assert r.reading[:3] == [n, n - 2, n - 1], r.reading
-            assert "last_sheet_on_top" in p.steps and "on top of the pile" in finish_text(p, n)
+        # last sheets first: n | n-2 n-1 ... (face-up output once turned over, #32)
+        assert r.reading[:3] == [n, n - 2, n - 1], r.reading
+        assert "last_sheet_on_top" in p.steps and "on top of the pile" in finish_text(p, n)
         # placed before the pile is sorted, or it lands on top of page 1 (#31 review)
-        assert finish_text(p, n).startswith(f"First put the sheet with page {n} ")
+        put = f"put the sheet with page {n} "
+        first = "Turn the whole pile over once, as one block. Then " if pp.output_face_up else "First "
+        assert finish_text(p, n).startswith(first + put)
 
 
 # ------------------------------------------------------------------ calibration
@@ -171,28 +170,32 @@ def test_an_odd_last_sheet_is_set_aside_before_the_reload_never_left_in_the_tray
         _check(pp, n, binding, p)  # also: no sheet left in the tray, the set-aside one at an end of the stack
 
 
-@pytest.mark.parametrize("n", [6, 7])
-def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n):
-    """#32: "put the sheets in order by hand" said nothing of how; each way it names now, done to the simulated
-    pile (the sheet with the last page placed first, as it says), reads 1 to n."""
+@pytest.mark.parametrize("n", range(2, 10))
+@pytest.mark.parametrize("binding", ["long", "short"])
+def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n, binding):
+    """#32: "put the sheets in order by hand" said nothing of how. Now: the pile, turned over as one block for
+    face-up output and with the sheet with the last page put on top, is dealt one by one into a new pile. Done
+    to the simulated pile it reads 1 to n. No sheet is turned on its own, so none ends the other way up from
+    the rest (#32 review: turned one by one, a lone page came out upside down with short-edge binding)."""
     seen = 0
     for (name, pp), forced in product(ARCHETYPES.items(), (True, False)):
-        p = plan(pp, Document(n), first_pass_reversed=forced)
+        p = plan(pp, Document(n, binding=binding), first_pass_reversed=forced)
         if p.collated:
             continue
         seen += 1
         text = finish_text(p, n)
+        r = run_plan(pp, p, n, binding=binding)
+        assert r.backs_ok and not r.problems, (name, r.problems)
+        if n <= 2:  # one sheet: in order as it is, once turned over for face-up output
+            assert r.reading == [1, 2] and "deal" not in text, (name, text)
+            continue
         sheets = []  # the pages of each sheet, top side first, from the top of the pile
-        for page in run_plan(pp, p, n).reading:
+        for page in r.reading:
             if sheets and (sheets[-1][0] + 1) // 2 == (page + 1) // 2:
                 sheets[-1].append(page)
             else:
                 sheets.append([page])
-        if "over where it lies" in text:
-            assert p.backs_up
-            done = [s if len(s) == 1 else s[::-1] for s in sheets]  # the lone last sheet is left so
-        else:
-            assert "deal the sheets one by one" in text and not p.backs_up
-            done = sheets[::-1]
-        assert [pg for s in done for pg in s] == list(range(1, n + 1)), (name, forced, text)
+        assert "deal the sheets one by one from the top into a new pile, without turning any over" in text
+        assert "over where it lies" not in text and "by hand" not in text
+        assert [pg for s in sheets[::-1] for pg in s] == list(range(1, n + 1)), (name, forced, text)
     assert seen >= 2

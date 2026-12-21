@@ -357,31 +357,22 @@ def finish_text(p: DuplexPlan, n_pages: int) -> str:
     >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5), first_pass_reversed=False), 5)
     'First put the sheet with page 5 (nothing on its back) on top of the pile, printed side up, next to the sheet with pages 3 and 4. The pile will not be in reading order: deal the sheets one by one from the top into a new pile, without turning any over; page 1 is then on top (or re-plan without forcing the first-pass order).'
     >>> finish_text(plan(ARCHETYPES['rear_feed_inkjet'], Document(5), first_pass_reversed=True), 5)
-    'First put the sheet with page 5 (nothing on its back) under the pile, printed side up, next to the sheet with pages 3 and 4: it already shows its printed side, leave it so when you turn the others over. The pile will not be in reading order: turn each of the other sheets over where it lies, keeping their order; page 1 is then on top (or re-plan without forcing the first-pass order).'
+    'Turn the whole pile over once, as one block. Then put the sheet with page 5 (nothing on its back) on top of the pile, printed side up, next to the sheet with pages 3 and 4. The pile will not be in reading order: deal the sheets one by one from the top into a new pile, without turning any over; page 1 is then on top (or re-plan without forcing the first-pass order).'
     """
-    if not p.collated:
-        # #32: what to do, from the pile's shape (simulate.run_plan): face-up output leaves each sheet's back
-        # on top, its sheets in order (2 1, 4 3, ...); face-down output leaves the sheets last first (5 6, ...)
-        sort = (
-            f"turn {'each of the other sheets' if n_pages % 2 else 'each sheet'} over where it lies, keeping their order"
-            if p.backs_up
-            else "deal the sheets one by one from the top into a new pile, without turning any over"
-        )
-        text = (
-            f"The pile will not be in reading order: {sort}; page 1 is then on top"
-            " (or re-plan without forcing the first-pass order)."
-        )
-        if n_pages % 2:  # first, so the sheet is placed before the pile is sorted (#31 review)
-            on_top = "last_sheet_on_top" in p.steps
-            text = (
-                f"First put the sheet with page {n_pages} (nothing on its back)"
-                f" {'on top of' if on_top else 'under'} the pile, printed side up, next to the"
-                f" sheet with pages {n_pages - 2} and {n_pages - 1}"
-                + ("" if on_top else ": it already shows its printed side, leave it so when you turn the others over")
-                + ". "
-                + text
+    if not p.collated and n_pages > 2:  # one sheet is in order once turned over, as a collated pile is
+        # #32: what to do, from the pile's shape (simulate.run_plan): its sheets last first, fronts up (5 6, 3 4,
+        # 1 2), face-up output once turned over; dealt one by one into a new pile, page 1 ends on top
+        steps = ["Turn the whole pile over once, as one block."] if p.turn_pile_over else []
+        if n_pages % 2:  # before the pile is sorted, or it lands on top of page 1 (#31 review)
+            steps.append(
+                f"{'Then put' if steps else 'First put'} the sheet with page {n_pages} (nothing on its back) on top"
+                f" of the pile, printed side up, next to the sheet with pages {n_pages - 2} and {n_pages - 1}."
             )
-        return text
+        steps.append(
+            "The pile will not be in reading order: deal the sheets one by one from the top into a new pile,"
+            " without turning any over; page 1 is then on top (or re-plan without forcing the first-pass order)."
+        )
+        return " ".join(steps)
     if p.turn_pile_over:
         text = "Turn the whole pile over once, as one block: page 1 is then on top and every page is in order."
     else:
