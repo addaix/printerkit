@@ -1,7 +1,10 @@
 """Routes to a printer the guard must see however the shell spells them (#24): words a wrapper
 reads from its input, command names the shell builds, and wrappers with their long flags."""
 
+import time
+
 import pytest
+from guard_bypass_lines import BYPASS_LINES, BYPASS_LINES_2, MANY_VARIABLES, PARENS_LINE
 
 from printerkit.guard import engine, shellwalk
 
@@ -148,8 +151,6 @@ def test_the_walk_names_the_wrappers_a_command_ran_under():
 
 
 def test_a_long_line_with_a_bracket_is_passed_quickly():
-    import time
-
     t = time.perf_counter()
     assert _pretool("echo '[" + "x" * 300_000 + "'") is None
     assert time.perf_counter() - t < 0.5
@@ -157,8 +158,6 @@ def test_a_long_line_with_a_bracket_is_passed_quickly():
 
 @pytest.mark.parametrize("word", ["x[a" * 13_000, "[" * 20_000, "{" + "," * 20_000 + "}"])
 def test_a_huge_command_word_is_judged_quickly(word):
-    import time
-
     t = time.perf_counter()
     _pretool(word + " lp-notes.md")
     assert time.perf_counter() - t < 0.5
@@ -222,8 +221,6 @@ def test_a_value_named_in_quotes_does_not_make_a_command_a_route(cmd):
 def test_a_long_substitution_body_is_judged_quickly():
     """#25: a substitution's word carried its body in hex, and shlex read it a character at a
     time: 4.4 s for a 270 KB PR body."""
-    import time
-
     body = ("Blocks lp, lpr and ipptool; " * 10_000)[:270_000]
     cmd = f"gh pr create --body \"$(cat <<'EOF'\n{body}\nEOF\n)\" --title x"
     t = time.perf_counter()
@@ -233,8 +230,6 @@ def test_a_long_substitution_body_is_judged_quickly():
 
 def test_many_values_over_many_words_are_judged_quickly():
     """#25: each word sorted all of its variable's values before keeping the first few."""
-    import time
-
     values = " ".join(f"v{i}" for i in range(5000))
     cmd = f"for c in {values}; do echo; done; " + "; ".join(["$c$c$c$c x"] * 2000)
     t = time.perf_counter()
@@ -248,19 +243,21 @@ def test_a_refusal_names_a_substitution_as_it_was_written():
     assert "__sub_" not in out
 
 
-from guard_bypass_lines import BYPASS_LINES, MANY_VARIABLES
-
-
-@pytest.mark.parametrize("cmd", BYPASS_LINES, ids=lambda c: c[:60])
+@pytest.mark.parametrize("cmd", BYPASS_LINES + BYPASS_LINES_2, ids=lambda c: c[:60])
 def test_lines_the_review_found_stay_refused(cmd):
     out = _pretool(cmd)
     assert out and "other_route" in str(out)
 
 
+def test_a_heredoc_line_full_of_parentheses_is_judged_quickly():
+    t = time.perf_counter()
+    out = _pretool(PARENS_LINE)
+    assert out and "other_route" in str(out)
+    assert time.perf_counter() - t < 10.0  # a backtracking pattern took 69 s, past the hook's timeout
+
+
 def test_many_variables_over_many_commands_are_judged_quickly():
     """#29 review: a copy of every variable at every command took gigabytes."""
-    import time
-
     t = time.perf_counter()
     out = _pretool(MANY_VARIABLES)
     assert out and "other_route" in str(out)

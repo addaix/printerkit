@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import functools
 import os
 import re
 import sys
@@ -775,7 +774,7 @@ def other_route(words: list, *, fed: bool = False) -> str:
     return ""
 
 
-def built_forms(words: list, binds: dict) -> list:
+def built_forms(words: list, binds: dict, *, memo: dict | None = None) -> list:
     """The commands ``words`` may be once the shell builds its command name: each a list of words
     to judge with :func:`other_route`, its real arguments kept.
 
@@ -791,12 +790,15 @@ def built_forms(words: list, binds: dict) -> list:
     ([], [['lpr']])
     >>> built_forms(["$P", "a.pdf"], {"P": {"${PRINT_CMD:-lpr -P office}"}})
     [['lpr', '-P', 'office', 'a.pdf']]
+
+    ``memo`` (a dict, one per line: its ``binds`` must not change) keeps each word's expansions,
+    so a word used on many commands is worked out once.
     """
     word, args = words[0], words[1:]
     if not _BUILT.search(word) or len(_SUB_WORD.sub("$S", word)) > MAX_GLOB_WORD:
         return []
     out = []
-    for made in sorted(_expansions(word, binds)):
+    for made in sorted(_expansions(word, binds, memo=memo)):
         pieces = made.split()  # an unquoted expansion is split into words: P="lpr -P office"
         if not pieces:
             continue
@@ -809,11 +811,15 @@ def built_forms(words: list, binds: dict) -> list:
     return out
 
 
-def _expansions(word: str, binds: dict, depth: int = 0) -> set:
+def _expansions(word: str, binds: dict, depth: int = 0, memo: dict | None = None) -> set:
     """The words ``word`` may become: each variable and substitution in it replaced by each value
-    it may have (``*`` for one not known), at most :data:`MAX_EXPANSIONS` of them."""
+    it may have (``*`` for one not known), at most :data:`MAX_EXPANSIONS` of them. Values that
+    make a route name are tried and kept first, so no number of other values can hide one."""
     from .shellwalk import scan, segments, substitution_body
 
+    memo = {} if memo is None else memo
+    if (word, depth) in memo:
+        return memo[word, depth]
     m = _REF.search(word)
     if not m:
         return {word}
@@ -826,23 +832,31 @@ def _expansions(word: str, binds: dict, depth: int = 0) -> set:
         except ValueError:
             segs = []
         values = {a for w in segs if os.path.basename(w[0]) in PRINTERS for a in w[1:] if not a.startswith("-")}
+        values |= binds.get(sub[1:], set())  # the agent may name a variable so: __sub_0__=lp
     else:
-        values = frozenset(binds.get(name or bare, ()))
+        values = set(binds.get(name or bare, ()))
         if op and op.lstrip(":") in ("-", "=") and default:
             values |= {default}
+    head, tail = word[: m.start()], word[m.end() :]
     out = set()
-    for value in _first_values(frozenset(values or {"*"})):
-        out |= _expansions(word[: m.start()] + value + word[m.end() :], binds, depth + 1)
+    for value in sorted(values or {"*"}, key=lambda v: _route_first(head + v + tail)):
+        out |= _expansions(head + value + tail, binds, depth + 1, memo)
         if len(out) >= MAX_EXPANSIONS:
             break
-    return set(sorted(out)[:MAX_EXPANSIONS])
+    memo[word, depth] = set(sorted(out, key=_route_first)[:MAX_EXPANSIONS])
+    return memo[word, depth]
 
 
-@functools.lru_cache(maxsize=256)
-def _first_values(values: frozenset) -> tuple:
-    """The first :data:`MAX_EXPANSIONS` of ``values``, in order: worked out once per set, not on
-    every word that uses it (a loop of 5000 values over 2000 words took 12.6 s, #25)."""
-    return tuple(sorted(values)[:MAX_EXPANSIONS])
+def _route_first(made: str) -> tuple:
+    """A sort key that puts first the words whose command name may be a route (the variables
+    still in them read as ``*``): ``lp`` before ``a0``, ``$A`` and ``*``."""
+    pieces = _REF.sub("*", made).split()
+    name = os.path.basename(pieces[0]) if pieces else ""
+    if not _GLOB_CHARS.sub("", name) or len(name) > MAX_GLOB_WORD:
+        return (True, made)
+    if not _BUILT.search(name):
+        return (name not in ROUTE_NAMES, made)
+    return (not any(fnmatch.fnmatchcase(r, n) for n in _braces(name) for r in ROUTE_NAMES), made)
 
 
 def bindings(command: str) -> dict:
@@ -1006,9 +1020,10 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         )
     walked = shellwalk.walk_bound(command)
     cmds = [words for _, words, _ in walked]
-    for wrappers, words, binds in walked:  # the values its variables hold where it runs (#25)
+    memo: dict = {}  # one line: its words' expansions, worked out once (#25)
+    for wrappers, words, binds in walked:  # every value the line gives its variables (#25)
         fed = bool(shellwalk.FEEDERS & set(wrappers))
-        forms = [words, *built_forms(words, binds)] if words else []
+        forms = [words, *built_forms(words, binds, memo=memo)] if words else []
         route = next((r for r in (other_route(f, fed=fed) for f in forms) if r), "")
         if route:
             return _deny(

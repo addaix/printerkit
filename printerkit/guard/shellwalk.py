@@ -298,10 +298,11 @@ def _flag(word, value_flags, strings=(), split=()):
     return "bare", None
 
 
-def _command_words(seg):
+def _command_words(seg, acc=None):
     """Strip leading assignments and wrappers (with their flags): ``(wrappers, the real command and its args)``.
 
     A wrapper whose flag takes a command line (``flock f -c 'cmd'``) is read as ``sh -c 'cmd'``.
+    ``acc``, when given, gets what the words of an ``env -S`` string give each variable.
     """
     i, wrappers = 0, []
     while i < len(seg):
@@ -332,10 +333,13 @@ def _command_words(seg):
                         rest = seg[i + (1 if inline is not None else 2) :]
                         if kind == "string":
                             return wrappers, ["sh", "-c", line]
-                        try:  # env -S 'cmd args'
-                            inner, words = _command_words(shlex.split(line) + rest)
+                        try:  # env -S 'X=1 cmd args'
+                            split_words = shlex.split(line) + rest
                         except ValueError:
-                            inner, words = _command_words(line.split() + rest)
+                            split_words = re.sub(r"[\\'\"]", "", line).split() + rest
+                        if acc is not None:
+                            _bind(split_words, acc)
+                        inner, words = _command_words(split_words, acc)
                         return wrappers + inner, words
                     i += 2 if kind == "value" and inline is None else 1
                 elif positionals:  # chrt's priority, taskset's mask, flock's file: then flags again
@@ -384,11 +388,39 @@ RUNNER_VALUE_FLAGS = {
 KEYWORDS = {"if", "while", "until", "case", "{", "select", "fi", "esac", "done", "}"}
 KEYWORDS |= {"then", "else", "elif", "do", "!", "time"}
 _DEFAULT_ASSIGN = re.compile(r"\$\{([A-Za-z_]\w*):?=([^}]*)\}")
-#: A line that feeds a heredoc to a shell reading its input: ``sh <<EOF``, ``cat <<EOF | bash``.
-_SHELL_READS_INPUT = re.compile(
-    r"(?:^|[\s;&|(])(?:/\S*/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]*[^c\s-])*\s*(?:$|[<|;&)])"
-)
+_LINE_WORDS = re.compile(r"[^\s;&|()<>]+|[;&|()<>]+")
+#: Long flags of a shell that take a value (the next word).
+_SHELL_VALUE_FLAGS = {"--rcfile", "--init-file", "-o", "+o", "-O", "+O"}
+
+
+def _feeds_shell(line):
+    """Whether the opening line of a heredoc runs a shell that reads its input, word by word
+    (linear in the line): ``sh <<EOF``, ``cat <<EOF | bash``, ``bash -s``, ``bash --norc -``.
+    A shell given ``-c`` or a script reads its commands elsewhere.
+
+    >>> [_feeds_shell(x) for x in ("sh <<'E'", "cat <<E | /bin/bash -x", "bash -c 'x' <<E", "bash run.sh <<E")]
+    [True, True, False, False]
+    """
+    words = _LINE_WORDS.findall(line)
+    for k, w in enumerate(words):
+        if os.path.basename(w) not in SHELLS:
+            continue
+        j = k + 1
+        while j < len(words) and words[j] not in ("-", "--") and words[j][:1] in "-+" and len(words[j]) > 1:
+            flag = words[j]
+            if not flag.startswith("--") and "c" in flag[1:]:
+                break  # -c, -xc, -cx: a command string
+            j += 2 if flag in _SHELL_VALUE_FLAGS else 1
+        else:
+            nxt = words[j] if j < len(words) else ""
+            if nxt in ("", "-", "--") or nxt[0] in ";&|()<>" or nxt == "-s":
+                return True
+    return False
+
+
 _NAME = re.compile(r"[A-Za-z_]\w*")
+#: How deep nested lines (substitutions, ``-c`` strings, ``eval``) are walked as commands.
+MAX_DEPTH = 4
 
 
 def _bind(seg, acc):
@@ -412,11 +444,12 @@ def _bind(seg, acc):
     if rest[:1] in (["for"], ["select"]) and len(rest) > 1 and _NAME.fullmatch(rest[1]):
         for value in rest[3:] if rest[2:3] == ["in"] else ["*"]:
             add(rest[1], value)
-    if rest[:1] == ["read"]:
-        for k, word in enumerate(rest):
+    if "read" in seg:  # read X <<<v, IFS= read -r X <<<v, builtin read X <<<v
+        start = seg.index("read")
+        for k, word in enumerate(seg[start:], start):
             if word.startswith("<<<"):
-                value = word[3:] or (rest[k + 1] if k + 1 < len(rest) else "*")
-                for name in rest[1:k]:
+                value = word[3:] or (seg[k + 1] if k + 1 < len(seg) else "*")
+                for name in seg[start + 1 : k]:
                     if _NAME.fullmatch(name):
                         add(name, value)
                 break
@@ -485,7 +518,12 @@ def all_bindings(command):
 def _walk(command, depth, acc):
     """The commands of ``command`` as :func:`walk` gives them; what it gives each variable is
     added to ``acc`` (nested lines included: one mapping for the whole line)."""
-    if not command or not command.strip() or depth > 4:
+    if not command or not command.strip():
+        return []
+    if depth > MAX_DEPTH:  # too deep to walk: its words still give values (eval 'eval ...P=lp')
+        plain = re.sub(r"[\\'\"]", "", command)
+        for part in re.split(r"[;&|()\n]+", plain):
+            _bind(part.split(), acc)
         return []
     text, heredocs = split_heredocs(command)
     text, subs = scan(text)
@@ -493,12 +531,14 @@ def _walk(command, depth, acc):
     for sub in subs:
         out += _walk(sub, depth + 1, acc)
     for line, body, _quoted in heredocs:
-        if _SHELL_READS_INPUT.search(line):  # sh <<'EOF' ... ; cat <<EOF | bash
+        if _feeds_shell(line):  # sh <<'EOF' ... ; cat <<EOF | bash
             out += _walk(body, depth + 1, acc)
     try:
         toks = tokens(text)
     except ValueError:
-        toks = [t for part in re.split(r"([;&|\n]+)", text) for t in ([part] if _is_sep(part) else part.split())]
+        # a line shlex cannot read: words split on spaces, their quotes removed as the shell would
+        plain = re.sub(r"[\\'\"]", "", text)
+        toks = [t for part in re.split(r"([;&|\n]+)", plain) for t in ([part] if _is_sep(part) else part.split())]
     previous, seg, piped = None, [], False
     for tok in [*toks, ";"]:
         if not _is_sep(tok):
@@ -516,7 +556,7 @@ def _command(seg, fed_by, depth, acc):
     """One simple command, and what it runs in turn; ``fed_by``: the words of the command piped
     into it, if any."""
     _bind(seg, acc)
-    wrappers, words = _command_words(seg)
+    wrappers, words = _command_words(seg, acc)
     if not words:
         return []
     wrappers = tuple(wrappers)
