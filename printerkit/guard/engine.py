@@ -24,6 +24,7 @@ Exit codes of the gated commands: 0 printed (or already sent), 2 usage, 3 needs 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import os
 import re
 import sys
@@ -666,6 +667,13 @@ def propose_from(sent: dict) -> dict | None:
 # ------------------------------------------------------------------ command hook
 
 PRINT_ROUTES = {"lp", "lpr", "enscript", "a2ps", "cupsenable", "cupsaccept"}
+#: Every command name that may reach a printer, judged by :func:`other_route`.
+ROUTE_NAMES = PRINT_ROUTES | {"ipptool", "soffice", "libreoffice", "lowriter"}
+#: Network tools that reach a printer's port or ``ipp://`` URI.
+NET_TOOLS = ("curl", "wget", "nc", "ncat")
+_PRINTER_ADDRESS = re.compile(r":(631|9100|515)\b|ipps?://")
+#: A command name the shell finishes building: a variable, a substitution, a glob.
+_BUILT = re.compile(r"[$`*?\[]")
 GUARDED_SUBCOMMANDS = {"print", "maintain", "rules", "resume", "approve", "guard"}
 
 
@@ -710,10 +718,19 @@ def _printerkit_argv(words: list) -> list | None:
     return None
 
 
-def other_route(words: list) -> str:
-    """The name of a non-printerkit route to a printer in ``words``, or ''."""
+def other_route(words: list, *, fed: bool = False) -> str:
+    """The name of a non-printerkit route to a printer in ``words``, or ''.
+
+    ``fed``: the command runs under ``xargs`` or ``parallel``, which append words read from their
+    input, so a route judged by its arguments (ipptool, a network tool at a printer) is refused.
+
+    >>> other_route(["ipptool", "ipp://p/ipp/print"]), other_route(["ipptool", "ipp://p/ipp/print"], fed=True)
+    ('', 'ipptool')
+    """
     cmd = re.split(r"[<>]", os.path.basename(words[0]))[0]
     args = words[1:]
+    if fed and (cmd == "ipptool" or (cmd in NET_TOOLS and _PRINTER_ADDRESS.search(" ".join(args)))):
+        return cmd
     if cmd in PRINT_ROUTES:
         if cmd in ("enscript", "a2ps") and any(a.startswith(("-o", "--output", "-p")) for a in args):
             return ""
@@ -723,8 +740,8 @@ def other_route(words: list) -> str:
     if cmd == "ipptool" and not _ipptool_reads_only(args):
         return "ipptool"
     if (
-        cmd in ("curl", "wget", "nc", "ncat")
-        and re.search(r":(631|9100|515)\b|ipps?://", " ".join(args))
+        cmd in NET_TOOLS
+        and _PRINTER_ADDRESS.search(" ".join(args))
         and any(
             a in ("-d", "--data", "--data-binary", "-T", "--upload-file", "-F", "--form") or a.startswith("-X")
             for a in args
@@ -733,6 +750,31 @@ def other_route(words: list) -> str:
     ):
         return cmd
     return ""
+
+
+def built_route(word: str, mentioned: set) -> str:
+    """A route to a printer that the command name ``word`` may become once the shell builds it, or ''.
+
+    A glob is matched against the route names (``/usr/bin/ippto?l``); a variable or a substitution
+    (``$I``, ``$(echo ipptool)``) is refused when the command line names a route anywhere
+    (``mentioned``), since the walk cannot know what it holds.
+
+    >>> built_route("/usr/bin/ippto?l", set()), built_route("$I", {"ipptool"}), built_route("$EDITOR", set())
+    ('ipptool', 'ipptool', '')
+    """
+    if not _BUILT.search(word):
+        return ""
+    name = os.path.basename(word)
+    if "$" not in word and "`" not in word:
+        return next((r for r in sorted(ROUTE_NAMES) if fnmatch.fnmatchcase(r, name)), "")
+    return min(mentioned, default="")
+
+
+def routes_named(command: str) -> set:
+    """The route names a command line spells out anywhere once quotes and backslashes are gone
+    (``ipp''tool``, ``l\\p``, ``I=ipptool``), as whole names: ``notes-on-lpr.md`` names none."""
+    plain = re.sub(r"[\\'\"]", "", command)
+    return set(re.split(r"[^\w.+-]+", plain)) & ROUTE_NAMES
 
 
 #: ipptool's own read-only test files. Only CUPS's copies count: ipptool looks in the current
@@ -841,8 +883,8 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
     if not re.search(
         r"\b(lp|lpr|enscript|a2ps|cups\w+|soffice|libreoffice|lowriter|ipptool|printerkit|631|9100|515|"
         r"rules\.json|printers\.json)\b",
-        command,
-    ):
+        re.sub(r"[\\'\"]", "", command),  # as the shell reads it: ipp''tool is ipptool
+    ) and not re.search(r"[*?\[]", command):  # a glob may name a route: /usr/bin/ippto?l
         return None  # fast path: nothing printer-related
     if re.search(
         r"printerkit/(rules|printers)\.json|printerkit/(grants|pending|turns|paused)\b", command
@@ -851,9 +893,12 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
             "printerkit: blocked. The print rules and the guard's state are changed only through "
             "`printerkit` commands. Do not write them directly."
         )
-    cmds = shellwalk.commands(command)
-    for words in cmds:
-        route = other_route(words) if words else ""
+    walked = shellwalk.walk(command)
+    cmds = [words for _, words in walked]
+    mentioned = routes_named(command)
+    for wrappers, words in walked:
+        fed = bool(shellwalk.FEEDERS & set(wrappers))
+        route = (other_route(words, fed=fed) or built_route(words[0], mentioned)) if words else ""
         if route:
             return _deny(
                 f"printerkit: blocked [other_route - {route}]. Agents print with: printerkit print "
