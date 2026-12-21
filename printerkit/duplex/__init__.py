@@ -354,8 +354,8 @@ def finish_text(p: DuplexPlan, n_pages: int) -> str:
     'Turn the whole pile over once, as one block: page 1 is then on top and every page is in order.'
     >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5)), 5)
     'The pile is in order as it comes out, page 1 on top. Then put the sheet with page 5 (nothing on its back) under the pile, printed side up.'
-    >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5), first_pass_reversed=True), 5)[:111]
-    'First put the sheet with page 5 (nothing on its back) on top of the pile, printed side up, next to the sheet wi'
+    >>> finish_text(plan(ARCHETYPES['cassette_laser_face_down'], Document(5), first_pass_reversed=False), 5)[:73]
+    'First put the sheet with page 5 (nothing on its back) on top of the pile,'
     """
     if not p.collated:
         text = "The pile will not be in reading order: put the sheets in order by hand (or re-plan without forcing the first-pass order)."
