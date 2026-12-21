@@ -169,3 +169,30 @@ def test_an_odd_last_sheet_is_set_aside_before_the_reload_never_left_in_the_tray
         assert "remove_leftover_after" not in p.steps
         assert p.steps.index("set_aside_last_sheet_before") < p.steps.index(f"load_{pp.tray}_tray")
         _check(pp, n, binding, p)  # also: no sheet left in the tray, the set-aside one at an end of the stack
+
+
+@pytest.mark.parametrize("n", [6, 7])
+def test_what_the_finish_says_to_do_sorts_a_pile_that_is_not_collated(n):
+    """#32: "put the sheets in order by hand" said nothing of how; each way it names now, done to the simulated
+    pile (the sheet with the last page placed first, as it says), reads 1 to n."""
+    seen = 0
+    for (name, pp), forced in product(ARCHETYPES.items(), (True, False)):
+        p = plan(pp, Document(n), first_pass_reversed=forced)
+        if p.collated:
+            continue
+        seen += 1
+        text = finish_text(p, n)
+        sheets = []  # the pages of each sheet, top side first, from the top of the pile
+        for page in run_plan(pp, p, n).reading:
+            if sheets and (sheets[-1][0] + 1) // 2 == (page + 1) // 2:
+                sheets[-1].append(page)
+            else:
+                sheets.append([page])
+        if "over where it lies" in text:
+            assert p.backs_up
+            done = [s if len(s) == 1 else s[::-1] for s in sheets]  # the lone last sheet is left so
+        else:
+            assert "deal the sheets one by one" in text and not p.backs_up
+            done = sheets[::-1]
+        assert [pg for s in done for pg in s] == list(range(1, n + 1)), (name, forced, text)
+    assert seen >= 2

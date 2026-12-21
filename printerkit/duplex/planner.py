@@ -140,6 +140,8 @@ class DuplexPlan:
     ``collated``: the finished pile is in reading order (after ``turn_pile_over``, if set).
     ``turn_pile_over``: face-up output leaves the last sheet on top, its back up; turning the whole pile over
     once puts page 1 on top.
+    ``backs_up``: a pile that is not collated shows each sheet's back on top, its sheets in order (face-up
+    output: 2 1, 4 3, ...); else, not collated, it shows the fronts with the sheets last first (5 6, 3 4, 1 2).
     """
 
     move: Move
@@ -151,6 +153,7 @@ class DuplexPlan:
     notes: tuple[str, ...] = ()
     collated: bool = True
     turn_pile_over: bool = False
+    backs_up: bool = False
 
 
 def collated_second_pass(printer: PaperPath) -> Order:
@@ -270,6 +273,7 @@ def plan(printer: PaperPath, doc: Document, *, first_pass_reversed: bool | None 
         notes=tuple(notes),
         collated=collated,
         turn_pile_over=turn,
+        backs_up=not collated and printer.output_face_up,
     )
 
 
