@@ -54,8 +54,10 @@ def test_page_one_on_top_when_the_plan_reverses_pass_one(five_page_pdf, tmp_path
 
 @pytest.mark.parametrize("name", list(ARCHETYPES))
 @pytest.mark.parametrize("n", [4, 5])
-def test_every_step_has_a_picture(name, n):
-    p = plan(ARCHETYPES[name], Document(n))
+@pytest.mark.parametrize("forced", [None, True, False])
+def test_every_step_has_a_picture(name, n, forced):
+    """A plan with pass 1's order forced has its pictures too (#28: ``last_sheet_on_top``)."""
+    p = plan(ARCHETYPES[name], Document(n), first_pass_reversed=forced)
     top = top_page_when_held(pass_pages(n, p)[0], ARCHETYPES[name])
     assert len(step_images(p.steps, first_on_top=top == 1)) == len(p.steps)
 
