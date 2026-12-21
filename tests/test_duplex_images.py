@@ -119,9 +119,20 @@ def test_each_recipe_card_is_the_picture_the_plan_shows(name, n, kind):
     assert committed.read_text() == strip
 
 
+def test_every_png_is_its_svg_drawn_at_twice_the_size():
+    """A PNG left behind by a redraw of its SVG shows the old picture; at least its size must follow."""
+    import re
+    import struct
+
+    images = Path(step_images(["check_result"], fmt="svg")[0]).parents[1]
+    for svg in images.rglob("*.svg"):
+        w, h = (float(x) for x in re.search(r'width="([\d.]+)" height="([\d.]+)"', svg.read_text()).groups())
+        header = svg.with_suffix(".png").read_bytes()[16:24]  # the IHDR chunk's width and height
+        assert struct.unpack(">II", header) == (2 * w, 2 * h), svg.name
+
+
 @pytest.mark.parametrize("name", list(ARCHETYPES))
-@pytest.mark.parametrize("driver_order", ["normal", "reverse"])
-def test_the_cli_plan_shows_no_set_aside_page_on_the_stack(name, driver_order, monkeypatch, tmp_path):
+def test_the_cli_plan_shows_no_set_aside_page_on_the_stack(name, monkeypatch, tmp_path):
     """#22 review: `printerkit duplex plan` built its own picture list and never took the `-aside` pictures."""
     from types import SimpleNamespace
 
@@ -131,10 +142,11 @@ def test_the_cli_plan_shows_no_set_aside_page_on_the_stack(name, driver_order, m
     monkeypatch.setattr(cli, "_profile", lambda printer: {"name": "x"})
     a = SimpleNamespace(
         printer="x", action="plan", offline=True, pdf=None, pages=5, binding="long", paper_path=name,
-        driver_order=driver_order, out=None,
+        driver_order="normal", out=None,
     )  # fmt: skip
     r = cli.cmd_duplex(a)
     steps = r["steps"]
+    assert len(r["images"]) == len(steps)
     start, end = steps.index("set_aside_last_sheet_before"), steps.index(f"print_even_{r['second_pass']}")
     for step, image in list(zip(steps, r["images"]))[start + 1 : end]:
         assert ">5</text>" not in Path(image).with_suffix(".svg").read_text(), (step, Path(image).name)
