@@ -1029,7 +1029,7 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         if gated and sub in ("print", "maintain"):
             continue
         refusal = None
-        gated = gated or (sub in ("print", "maintain") and "--dry-run" not in argv and argv[1:2] != ["next"])
+        gated = gated or _may_print_now(sub, argv[1:])
         if sub == "print":
             refusal = _gate_print(argv[1:], session, payload.get("cwd"), env)
         if sub == "maintain":
@@ -1051,30 +1051,31 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
     return None
 
 
+#: what may stand before a request without changing it
+_POLITE = (
+    r"(?:ok|okay|just|actually|yes|yeah|sure|right|alright|fine|great|good|thanks|thank you|please|now|so|and|then|you can"
+    r"|you may|can you|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux"
+    r"|vous pouvez|peux-tu|s'il te plait|stp|svp|merci|maintenant|et|alors)"
+)
 #: "Ok, resume printing", "you can continue the print now", "tu peux reprendre l'impression": the whole
-#: clause is the request, with no more than politeness around it. A question about it, a quote or a
-#: remark ("you continue printing!") starts another way; other work ("continue the print styles") goes on.
+#: clause is the request. A remark ("you continue printing!") starts another way; other work
+#: ("continue the print styles"), a time or a condition goes on after it.
 _RESUME = re.compile(
-    r"(?:(?:ok|okay|just|yes|yeah|sure|right|alright|fine|great|good|thanks|please|now|so|and|then|you can|you may|can you"
-    r"|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux|vous pouvez|peux-tu"
-    r"|s'il te plait|stp|svp|maintenant|et|alors) )*"
-    r"(?:resume|continue|reprends|reprenez|reprendre|continuer)"
+    rf"(?:{_POLITE} )*(?:resume|continue|reprends|reprenez|reprendre|continuer)"
     r" (?:(?:all|with|my|your|the|paused|les|mes|tes|vos|d'|a) ?)*(?:l')?(?:print(?:s|ing)?|imprimer|impressions?)"
     r"(?: (?:jobs?|now|again|please|thanks|then|maintenant|merci|stp|svp|s'il te plait))*"
 )
+_ONLY_POLITE = re.compile(rf"{_POLITE}(?: {_POLITE})*")
 #: "resume printing?" alone wonders; "can you resume printing?" asks
 _POLITE_QUESTION = re.compile(r"\b(?:can you|could you|peux-tu|tu peux|vous pouvez)\b")
-#: a refusal, a later time or a condition anywhere in the message: not a request to resume now
-_NOT_NOW = re.compile(
-    r"\b(?:after|once|when|if|until|till|unless|before|as soon as|later|tomorrow|tonight|don't|do not|never|not"
-    r"|no|nope|wait|keep|stay|leave|hold|stop|cancel|forget|actually|second thought|at \d\w*|in (?:an?|\d+)|first"
-    r"|says?|said|asks?|asked|tells?|told|dit|demande|arrete|annule|finalement|dans"
-    r"|apres|quand|si|avant|des que|jusqu'a|plus tard|demain|ne|pas|non|attends|reste|garde|laisse)\b"
-)
 
 
 def _asks_to_resume(turn: dict, *, since: float = 0) -> bool:
     """Whether the user's own message, sent after the pause (``since``), asks to print again.
+
+    The request stands alone, or beside politeness and requests to print. Anything else in the
+    message (a time, a second thought, who said it) may change what it means: the user can
+    always say it plainly.
 
     >>> said = lambda words, origin="human": _asks_to_resume({"words": words, "origin": origin, "time": 5})
     >>> said("Ok, resume printing"), said("Tu peux reprendre l'impression"), said("don't resume printing yet")
@@ -1090,13 +1091,18 @@ def _asks_to_resume(turn: dict, *, since: float = 0) -> bool:
         return False
     if classify(turn.get("words", "")).kind in ("stop", "scolding", "negated", "conflict"):
         return False
-    words = own_words(turn.get("words", ""))
-    if _NOT_NOW.search(words):
-        return False
-    for clause, end in re.findall(r"([^.;!?,\n]+)([.;!?,\n]*)", words):
-        if _RESUME.fullmatch(clause.strip()) and ("?" not in end or _POLITE_QUESTION.search(clause)):
-            return True
-    return False
+    asked = False
+    # a dot inside a file name ends no sentence
+    for sentence_, end in re.findall(r"(\S.*?)([.;!?]*)(?=\s*\n|\s*$|(?<=[.;!?])\s)", own_words(turn.get("words", ""))):
+        clauses = [c.strip() for c in sentence_.split(",") if c.strip()]
+        resumes = [c for c in clauses if _RESUME.fullmatch(c)]
+        if all(c in resumes or _ONLY_POLITE.fullmatch(c) for c in clauses):
+            if resumes and "?" in end and not _POLITE_QUESTION.search(sentence_):
+                return False
+            asked = asked or bool(resumes)
+        elif not classify(sentence_).kind.startswith("paper"):
+            return False
+    return asked
 
 
 def _gate_print(argv, session, cwd, env=None):
@@ -1192,6 +1198,13 @@ def _refusal(outcome, code, job, session, env=None):
         "they say yes, run the same command again, unchanged; it will go through once.\nDo not print by "
         "another route, do not split or shrink the job, and do not answer for the user."
     )
+
+
+def _may_print_now(sub, argv) -> bool:
+    """Whether the command puts a job on paper, or ink through the head, if it is let through."""
+    if sub == "maintain":
+        return any(a in MAINT_TIERS for a in argv)
+    return sub == "print" and "--dry-run" not in argv
 
 
 def _gate_maintain(argv, session, env=None):
