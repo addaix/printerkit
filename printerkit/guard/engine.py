@@ -423,8 +423,13 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
             return "ALLOW", "asked_by_name"
         return "ASK", {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job["tier"], "uses_a_lot_of_ink")
     verdict = _verdict_from_turn(turn, rules, env)
+    window = rules["dedupe"]["window_s"]
+    if any(
+        s.get("fp") == job["fp"] and s.get("turn") == turn.get("turn") for s in state.sends(since_s=window, env=env)
+    ):
+        return "DENY", "duplicate"  # what this message asked for was sent
     asked_first = PASS2.match(job.get("file", "")) or mode == "ask_always"
-    if asked_first and not verdict.again and state.last_send(job["fp"], within_s=rules["dedupe"]["window_s"], env=env):
+    if asked_first and not verdict.again and state.last_send(job["fp"], within_s=window, env=env):
         return "DENY", "duplicate"  # a retry: no question, whose yes would print it twice
     if PASS2.match(job.get("file", "")):
         return "ASK", "multipass_reload"  # the backs print only after the user says the stack is reloaded
@@ -1009,6 +1014,7 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
                 "/abs/path/file.pdf [--printer NAME] [--copies N] [--pages 1-3]. It applies the user's "
                 "print rules and prevents duplicates. Do not retry with lp, lpr or a script."
             )
+    gated = False
     for words in cmds:
         argv = _printerkit_argv(words)
         if argv and argv[0] == "offer":
@@ -1018,7 +1024,11 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         sub = argv[0]
         if sub in ("approve", "guard"):
             return _deny(f"printerkit: `printerkit {sub}` is for the user's own terminal or the hooks, not for agents.")
-        refusal = None  # an allowed command says nothing of the next one on the line
+        # An allowed command says nothing of the next one on the line. But one line gets one yes to print:
+        # the limits count what was sent, and nothing of this line was yet.
+        if gated and sub in ("print", "maintain"):
+            continue
+        gated, refusal = True, None
         if sub == "print":
             refusal = _gate_print(argv[1:], session, payload.get("cwd"), env)
         if sub == "maintain":
@@ -1040,20 +1050,24 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
     return None
 
 
-#: "Ok, resume printing", "you can continue the print now", "tu peux reprendre l'impression": the clause
-#: is the request itself, with no more than politeness before it. A question about it, a quote or a
-#: remark ("you continue printing!") starts another way.
+#: "Ok, resume printing", "you can continue the print now", "tu peux reprendre l'impression": the whole
+#: clause is the request, with no more than politeness around it. A question about it, a quote or a
+#: remark ("you continue printing!") starts another way; other work ("continue the print styles") goes on.
 _RESUME = re.compile(
     r"(?:(?:ok|okay|yes|yeah|sure|right|alright|fine|great|good|thanks|please|now|so|and|then|you can|you may|can you"
     r"|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux|vous pouvez|peux-tu"
     r"|s'il te plait|stp|svp|maintenant|et|alors) )*"
     r"(?:resume|continue|reprends|reprenez|reprendre|continuer)"
-    r" (?:(?:all|with|my|your|the|paused|les|mes|tes|vos) )*(?:l'|d'|a )?(?:print|impr)\w*(?: .*)?"
+    r" (?:(?:all|with|my|your|the|paused|les|mes|tes|vos|d'|a) ?)*(?:l')?(?:print(?:s|ing)?|imprimer|impressions?)"
+    r"(?: (?:jobs?|now|again|please|thanks|then|maintenant|merci|stp|svp|s'il te plait))*"
 )
-#: a later time or a condition anywhere in the sentence: not a request to resume now
+#: "resume printing?" alone wonders; "can you resume printing?" asks
+_POLITE_QUESTION = re.compile(r"\b(?:can you|could you|peux-tu|tu peux|vous pouvez)\b")
+#: a refusal, a later time or a condition anywhere in the message: not a request to resume now
 _NOT_NOW = re.compile(
     r"\b(?:after|once|when|if|until|till|unless|before|as soon as|later|tomorrow|tonight|don't|do not|never|not"
-    r"|apres|quand|si|avant|des que|jusqu'a|plus tard|demain|ne|pas)\b"
+    r"|no|nope|wait|keep|stay|leave|hold"
+    r"|apres|quand|si|avant|des que|jusqu'a|plus tard|demain|ne|pas|non|attends|reste|garde|laisse)\b"
 )
 
 
@@ -1074,10 +1088,11 @@ def _asks_to_resume(turn: dict, *, since: float = 0) -> bool:
         return False
     if classify(turn.get("words", "")).kind in ("stop", "scolding", "negated", "conflict"):
         return False
-    for sentence_ in re.split(r"[.;!?\n]+", own_words(turn.get("words", ""))):
-        if not _NOT_NOW.search(sentence_) and any(
-            _RESUME.fullmatch(clause.strip()) for clause in re.split(r"[,:]", sentence_)
-        ):
+    words = own_words(turn.get("words", ""))
+    if _NOT_NOW.search(words):
+        return False
+    for clause, end in re.findall(r"([^.;!?,\n]+)([.;!?,\n]*)", words):
+        if _RESUME.fullmatch(clause.strip()) and ("?" not in end or _POLITE_QUESTION.search(clause)):
             return True
     return False
 

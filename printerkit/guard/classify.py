@@ -280,7 +280,7 @@ _ANAPHOR = re.compile(
     r"|le document|la feuille|les fichiers))?(?: (?:stp|svp|s'il te plait|maintenant|aussi|encore|c'est tout))*\W*$"
 )
 _AGAIN = re.compile(
-    r"\b(?:again|another|one more|once more|reprint|second copy|extra copy)\b"
+    r"\b(?:again|another|one more(?! (?:thing|question|point))|once more|reprint|second copy|extra copy)\b"
     r"|\b(?:(?<!pas )encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau)\b"
 )
 

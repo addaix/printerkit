@@ -450,6 +450,17 @@ def test_resume_lifts_the_pause_of_the_session_that_runs_it(env, capsys):
         'the button says "resume printing"',
         "comment je reprends l'impression ?",
         "resume printing. No wait, don't print anything",
+        "resume printing? no way, keep it paused",
+        "resume printing: no",
+        "resume printing\nactually keep it paused",
+        "resume printing?",
+        "the button says: resume printing",
+        "resume printing at 5pm",
+        "resume printing is a bad idea",
+        "continue improving the docs",
+        "continue the printerkit review",
+        "continue printing the values to the console",
+        "continue the print stylesheet work",
     ],
 )
 def test_only_a_request_to_resume_lifts_a_pause(env, words):
@@ -466,6 +477,8 @@ def test_only_a_request_to_resume_lifts_a_pause(env, words):
         "Thanks, please resume the paused prints",
         "reprends l'impression",
         "tu peux reprendre l'impression",
+        "can you resume printing?",
+        "Continue d'imprimer",
     ],
 )
 def test_a_request_to_resume_lifts_it(env, words):
@@ -664,6 +677,7 @@ def test_a_yes_after_the_job_went_another_way_does_not_repeat_it(env):
         ("encore une copie de report.pdf sur l'imprimante", True),
         ("redo the chart in slides.key, and print report.pdf", False),
         ("Redo it. Print report.pdf", True),
+        ("Print report.pdf. One more thing: fix the title", False),
         ("I need another one for Ann. Print report.pdf please", True),
         ("The tray was empty so do it again. Print report.pdf", True),
         ("imprime report.pdf, ce n'est pas encore fait", False),
@@ -691,3 +705,30 @@ def test_a_retry_of_the_second_pass_is_not_a_new_question(env):
     assert "already sent" in json.dumps(bash(f"printerkit print {p2}"))
     prompt("ok")
     assert cli("print", p2) == 0 and len(env["sent"]) == 2
+
+
+def test_one_line_gets_one_yes_to_print(env):
+    files = [pdf(env["tmp"] / f"r{i}.pdf", 15 + i) for i in range(3)]
+    prompt("print the three reports")
+    bash("; ".join(f"printerkit print {f}" for f in files))
+    done = [cli("print", f) for f in files]
+    assert done[0] == 0 and 0 not in done[1:]
+    assert len([cmd for cmd in env["sent"] if cmd[0] == "lp"]) == 1
+
+
+@pytest.mark.parametrize("pages, mode", [(3, None), (3, "ask_always"), (12, None)])
+def test_a_retry_of_a_repeat_asks_nothing(env, pages, mode):
+    if mode:
+        rules.save({**rules.load(), "mode": mode})
+    f = pdf(env["tmp"] / "report.pdf", pages)
+    for words in ("print report.pdf", "print report.pdf again"):
+        prompt(words)
+        if decision(bash(f"printerkit print {f}")) == "deny":
+            prompt("yes, print it again" if "again" in words else "yes")
+            bash(f"printerkit print {f}")
+        assert cli("print", f) == 0
+    assert "already sent" in json.dumps(bash(f"printerkit print {f}"))
+    prompt("yes")
+    bash(f"printerkit print {f}")
+    cli("print", f)
+    assert len([cmd for cmd in env["sent"] if cmd[0] == "lp"]) == 2
