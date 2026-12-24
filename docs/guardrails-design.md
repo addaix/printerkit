@@ -737,7 +737,7 @@ The earlier guard's tests carry over unchanged in spirit: every spelling of `lp`
 | `printerkit offer FILE [same options]` | Registers an offer and prints the one line to end the reply with | Sends nothing. |
 | `printerkit maintain ACTION [--printer P]` | Same gate, maintenance tiers | `printerkit maintain --list` shows actions, tiers and costs for the printer. |
 | `printerkit pending` / `printerkit approve ID` / `printerkit reject ID` | Lists pendings; the user approves or rejects one in their own terminal | `approve` refuses without a terminal on standard input. |
-| `printerkit pause` / `printerkit resume` | Pauses or resumes all printing (`--session ID`: that session only). `resume` without one also lifts the pause of the session that runs it | Resume is a loosening. |
+| `printerkit pause` / `printerkit resume` | Pauses or resumes all printing (`--session ID`: that session only). `resume` without one, run by an agent on the user's words, also lifts that session's own pause | Resume is a loosening. |
 | `printerkit queue [list / cancel [ID] / release ID]` | The print system's queue, through the same rules | Releasing prints, so it is gated. |
 | `printerkit rules show [--json] [--explain]` | The rules as a table, one line of explanation each | |
 | `printerkit rules get KEY` | One value | |

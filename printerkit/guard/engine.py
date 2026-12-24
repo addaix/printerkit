@@ -34,7 +34,7 @@ from pathlib import Path
 from ..util import PrinterkitError
 from . import rules as rules_mod
 from . import state
-from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
+from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate, own_words
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
 MAINT_TIERS = {
@@ -407,11 +407,11 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
         return "ALLOW", "guard_off"
     if mode == "deny_all":
         return "DENY", "deny_all"
+    if state.paused(session, env):  # before any question: a yes to one would not print either
+        return "DENY", "paused"
     if not turn:
         return "ASK", "ask_always"  # no record of what the user said: ask
     if job["kind"] == "maintain":
-        if state.paused(session, env):
-            return "DENY", "paused"
         action, _tier, asked = classify_maintenance(turn.get("words", ""))
         by_name = rules["maintenance"]["by_name_is_yes_up_to_tier"]
         if (
@@ -1022,13 +1022,43 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         if sub == "rules":
             return _gate_rules(argv[1:], session, env)
         if sub == "resume":
-            turn = state.turn(session, env)
-            if not re.search(
-                r"\b(resume|reprends|continue)\b.{0,20}\b(print|impr)", turn.get("words", ""), re.IGNORECASE
-            ):
+            if not _asks_to_resume(state.turn(session, env)):
                 return _deny("printerkit: printing stays paused until the user says 'resume printing' themselves.")
-            state.note_hook_session(session, env)  # `printerkit resume` lifts this session's pause too
+            if any(a.startswith("--s") and a.partition("=")[2] != session for a in argv[1:]):
+                return _deny(
+                    "printerkit: `resume --session` is for the user's own terminal. Run `printerkit resume`: it "
+                    "lifts this session's pause and the pause of all printing."
+                )
+            state.resume(session, env)  # here, where the session is known: the command does not see it
     return None
+
+
+#: "resume printing", "reprends l'impression", "you can continue the print now"
+_RESUME = re.compile(
+    r"\b(?:resume|continue|reprends|reprenez)(?: (?:all|with|my|your|the|les|mes|tes|vos))*"
+    r" (?:l'|d'|a )?(?:print|impr)\w*"
+)
+#: what turns such a clause into something else: a prohibition, a question about it, a condition
+_NOT_RESUME = re.compile(
+    r"\b(?:don't|dont|do not|not|never|cannot|can't|won't|ne|pas|why|did|does|when|if|until|before|unless"
+    r"|pourquoi|quand|si|avant)\b|\bn'"
+)
+
+
+def _asks_to_resume(turn: dict) -> bool:
+    """Whether the user's own message asks to print again after a pause.
+
+    >>> said = lambda words, origin="human": _asks_to_resume({"words": words, "origin": origin})
+    >>> said("ok, resume printing"), said("Reprends l'impression"), said("don't resume printing yet")
+    (True, True, False)
+    >>> said("why do you continue printing?"), said("resume printing", "peer")
+    (False, False)
+    """
+    words = turn.get("words", "")
+    if turn.get("origin") != "human" or classify(words).kind in ("stop", "scolding", "negated", "conflict"):
+        return False
+    clauses = re.split(r"[.,;:!?\n]+", own_words(words))
+    return any(_RESUME.search(c) and not _NOT_RESUME.search(c) for c in clauses)
 
 
 def _gate_print(argv, session, cwd, env=None):
@@ -1053,6 +1083,7 @@ def _gate_print(argv, session, cwd, env=None):
             session=session,
             turn_id=state.turn(session, env).get("turn", ""),
             words=state.turn(session, env).get("words", ""),
+            again=_verdict_from_turn(state.turn(session, env), job["_rules"], env).again,
             env=env,
         )
         state.record("allowed", env=env, fp=job["fp"], code=code, session=session, file=job["file"])
@@ -1136,7 +1167,7 @@ def _gate_maintain(argv, session, env=None):
         job = maint_spec(action, printer, env)
     except Exception as e:  # noqa: BLE001
         return _deny(f"printerkit: NOT RUN. {e}")
-    if state.peek_grant(job["fp"], env):
+    if state.peek_grant(job["fp"], env) and not state.paused(session, env):
         return None
     outcome, code = decide(job, session, env)
     if outcome == "ALLOW":
@@ -1205,18 +1236,23 @@ def _tty_yes(question: str) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes", "o", "oui")
 
 
-def _wants_repeat(grant: dict, last: dict, rules: dict, env=None) -> bool:
-    """Whether ``grant`` asks for another copy of the job ``last`` sent moments ago.
+def _wants_repeat(grant: dict, sent: list) -> bool:
+    """Whether ``grant`` asks for another copy of a job already ``sent`` (its recent sends).
 
     A yes counts (a reply to the question, or the user's terminal) when it was given after
-    that print. So do the user's words when they ask for a repeat, read as the gate reads
-    them ("again", "one more copy", "encore"); one message is worth one repeat, so a retry
-    of the command is still a duplicate.
+    the last of them. So does a message the gate read as asking for a repeat ("again", "one
+    more copy", "encore"), once: a retry of the command is still a duplicate.
     """
     if grant.get("by") in ("reply", "terminal"):
-        return grant.get("minted", 0) > last.get("time", 0)
-    said = _verdict_from_turn(grant, rules, env).again
-    return said and not (grant.get("turn") and grant["turn"] == last.get("turn"))
+        return grant.get("minted", 0) > sent[-1].get("time", 0)
+    return bool(grant.get("again")) and grant.get("turn") not in {s.get("turn") for s in sent}
+
+
+def _pause_over(grant: dict, env=None) -> dict:
+    """The pause that stops ``grant``: of all printing, else of the session it was given in
+    (a yes typed in the user's own terminal is not that session's); ``{}`` if none."""
+    session = "" if grant.get("by") == "terminal" else grant.get("session")
+    return state.paused(session or state._ALL_SESSIONS, env)
 
 
 def authorize(job: dict, *, env=None, interactive: bool = True) -> dict:
@@ -1224,28 +1260,30 @@ def authorize(job: dict, *, env=None, interactive: bool = True) -> dict:
     rules = job["_rules"]
     if rules["mode"] == "deny_all":
         raise Refused("deny_all", "printing is switched off (mode deny_all)", EXIT_REFUSED)
-    if held := state.paused(state._ALL_SESSIONS, env):  # a yes given before the pause does not outlive it
+    grant = state.peek_grant(job["fp"], env)
+    if held := _pause_over(grant, env):  # a yes given before the pause does not outlive it
         since = time.strftime("%Y-%m-%d %H:%M", time.localtime(held.get("since", 0)))
         raise Refused(
             "paused",
-            f"NOT SENT: all printing is paused since {since}. `printerkit resume` lifts it (an agent runs it only "
+            f"NOT SENT: printing is paused since {since}. `printerkit resume` lifts it (an agent runs it only "
             "when the user says 'resume printing').",
             EXIT_REFUSED,
         )
     if job["kind"] == "print":
         window = rules["dedupe"]["window_s"]
-        last = state.last_send(job["fp"], within_s=window, env=env)
-        grant = state.peek_grant(job["fp"], env)
-        if last and not _wants_repeat(grant, last, rules, env):
+        sent = [s for s in state.sends(since_s=window, env=env) if s.get("fp") == job["fp"]]
+        if sent and not _wants_repeat(grant, sent):
+            last = sent[-1]
+            state.take_grant(job["fp"], env)  # answered: the user's next message gets a fresh one
             raise Refused(
                 "duplicate",
                 f"already sent: {job['file']} went to {job['printer']} at {last.get('when')} "
                 f"(job {last.get('job_id')})",
                 EXIT_OK,
             )
-    if rules["mode"] == "off":
-        return {"fp": job["fp"], "by": "guard_off"}
     grant = state.take_grant(job["fp"], env)
+    if rules["mode"] == "off":
+        return {**grant, "fp": job["fp"], "by": "guard_off"}
     if grant:
         return grant
     code = "ask_always"
@@ -1299,6 +1337,8 @@ def record_sent(job: dict, permit: dict, *, job_id: str, command: list, env=None
         said=(permit.get("words") or "")[:200],
         command=" ".join(command),
     )
+    # a question still open about this job is answered: a later "yes" is about something else
+    state.close_pending_where(lambda item: item.get("fp") == job["fp"], env)
     job2 = _second_pass(job) if permit.get("session") else None
     if job2:  # pass 2 of a manual duplex waits for the user's own "done" after reloading
         state.save_pending(

@@ -127,7 +127,18 @@ def restore_grant(permit: dict, env=None):
 # ------------------------------------------------------------------ grants
 
 
-def mint_grant(fp: str, *, by: str, ttl_s: int, session: str = "", turn_id: str = "", words: str = "", env=None):
+def mint_grant(
+    fp: str,
+    *,
+    by: str,
+    ttl_s: int,
+    session: str = "",
+    turn_id: str = "",
+    words: str = "",
+    again: bool = False,
+    env=None,
+):
+    """Store a single-use yes for ``fp``. ``again``: the words ask for a repeat of a job already sent."""
     _write(
         _dir("grants", env) / f"{fp}.json",
         {
@@ -136,6 +147,7 @@ def mint_grant(fp: str, *, by: str, ttl_s: int, session: str = "", turn_id: str 
             "session": session,
             "turn": turn_id,
             "words": words[:300],
+            "again": again,
             "minted": time.time(),
             "expires": time.time() + ttl_s,
         },

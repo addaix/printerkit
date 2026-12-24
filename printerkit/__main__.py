@@ -491,15 +491,16 @@ def cmd_resume(a):
 
     if a.session:
         state.resume(a.session)
-    else:  # what holds the caller: the pause of all printing, and its own session's (the hook saw which)
+    else:  # (the hook that let an agent run this has lifted that session's own pause)
         state.resume(state._ALL_SESSIONS)
-        state.resume(state.hook_session())
     if a.session and state.paused(a.session):
         return "all printing is still paused; `printerkit resume` lifts that"
-    left = [s for s in state._paused_sessions() if s != a.session]
-    if not left:
+    if not (left := state._paused_sessions()):
         return "printing resumed"
-    return f"printing resumed; still paused in: {', '.join(left)} (`printerkit resume --session ID`)"
+    return (
+        f"printing resumed; still paused in: {', '.join(left)} "
+        "(the user's own terminal lifts one with `printerkit resume --session ID`)"
+    )
 
 
 def cmd_ledger(a):
