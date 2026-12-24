@@ -1027,6 +1027,7 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
                 r"\b(resume|reprends|continue)\b.{0,20}\b(print|impr)", turn.get("words", ""), re.IGNORECASE
             ):
                 return _deny("printerkit: printing stays paused until the user says 'resume printing' themselves.")
+            state.note_hook_session(session, env)  # `printerkit resume` lifts this session's pause too
     return None
 
 
@@ -1078,6 +1079,11 @@ def _refusal(outcome, code, job, session, env=None):
                 f"printerkit: already sent [{code}]: {job.get('file')} went to {job.get('printer')} at "
                 f"{last.get('when', '?')} (job {last.get('job_id', '?')}). Tell the user only if they ask. "
                 "Another copy needs 'again' in their own words."
+            )
+        if code == "paused":
+            return _deny(
+                "printerkit: NOT PRINTED. [deny - paused] Printing is paused, until the user says 'resume printing'. "
+                "Do not print by any route, and do not ask about it."
             )
         return _deny(
             f"printerkit: NOT PRINTED. [deny - {code}] The user's latest message does not allow it. Do not "
@@ -1199,18 +1205,38 @@ def _tty_yes(question: str) -> bool:
     return sys.stdin.readline().strip().lower() in ("y", "yes", "o", "oui")
 
 
+def _wants_repeat(grant: dict, last: dict, rules: dict, env=None) -> bool:
+    """Whether ``grant`` asks for another copy of the job ``last`` sent moments ago.
+
+    A yes counts (a reply to the question, or the user's terminal) when it was given after
+    that print. So do the user's words when they ask for a repeat, read as the gate reads
+    them ("again", "one more copy", "encore"); one message is worth one repeat, so a retry
+    of the command is still a duplicate.
+    """
+    if grant.get("by") in ("reply", "terminal"):
+        return grant.get("minted", 0) > last.get("time", 0)
+    said = _verdict_from_turn(grant, rules, env).again
+    return said and not (grant.get("turn") and grant["turn"] == last.get("turn"))
+
+
 def authorize(job: dict, *, env=None, interactive: bool = True) -> dict:
     """The permit for ``job``: an unspent grant, or a yes typed in a terminal. Raises :class:`Refused`."""
     rules = job["_rules"]
     if rules["mode"] == "deny_all":
         raise Refused("deny_all", "printing is switched off (mode deny_all)", EXIT_REFUSED)
+    if held := state.paused(state._ALL_SESSIONS, env):  # a yes given before the pause does not outlive it
+        since = time.strftime("%Y-%m-%d %H:%M", time.localtime(held.get("since", 0)))
+        raise Refused(
+            "paused",
+            f"NOT SENT: all printing is paused since {since}. `printerkit resume` lifts it (an agent runs it only "
+            "when the user says 'resume printing').",
+            EXIT_REFUSED,
+        )
     if job["kind"] == "print":
         window = rules["dedupe"]["window_s"]
         last = state.last_send(job["fp"], within_s=window, env=env)
         grant = state.peek_grant(job["fp"], env)
-        if last and not re.search(
-            r"\b(again|another|encore|réimprime|reprint)\b", grant.get("words", ""), re.IGNORECASE
-        ):
+        if last and not _wants_repeat(grant, last, rules, env):
             raise Refused(
                 "duplicate",
                 f"already sent: {job['file']} went to {job['printer']} at {last.get('when')} "

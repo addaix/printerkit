@@ -379,3 +379,119 @@ def test_confirmation_survives_a_sleeping_printer(env, monkeypatch):
     assert cli("print", f) != 0 and not env["sent"]
     monkeypatch.setattr(printing, "printer_answers", lambda q: True)
     assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+# ---------------------------------------------------------------- pausing all printing
+
+
+def test_a_pause_of_all_printing_holds_every_session(env, capsys):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("print report.pdf please")
+    assert decision(bash(f"printerkit print {f}")) == "allow"  # a yes on record, not used yet
+    assert cli("pause") == 0
+    assert cli("print", f) == engine.EXIT_REFUSED and not env["sent"]
+    assert "printerkit resume" in capsys.readouterr().err
+    for session in ("s1", "s2"):
+        prompt("print report.pdf please", session)
+        out = bash(f"printerkit print {f}", session)
+        assert decision(out) == "deny"
+        assert "[deny - paused]" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    prompt("run a cleaning")
+    assert "paused" in json.dumps(bash("printerkit maintain cleaning"))
+    assert cli("resume") == 0
+    prompt("print report.pdf please", "s2")
+    assert decision(bash(f"printerkit print {f}", "s2")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+def test_a_pause_of_all_printing_holds_when_the_guard_is_off(env):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    loaded = rules.load()
+    loaded["mode"] = "off"
+    rules.save(loaded)
+    cli("pause")
+    assert cli("print", f) == engine.EXIT_REFUSED and not env["sent"]
+
+
+def test_resume_lifts_the_pause_of_the_session_that_runs_it(env, capsys):
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    prompt("stop printing", "s1")
+    prompt("stop printing", "s2")
+    prompt("carry on", "s1")
+    assert decision(bash("printerkit resume", "s1")) == "deny"  # only on the user's words
+    prompt("resume printing", "s1")
+    assert decision(bash("printerkit resume", "s1")) == "allow"
+    capsys.readouterr()
+    assert cli("resume") == 0
+    out = capsys.readouterr().out
+    assert "resumed" in out and "s2" in out and "s1" not in out  # it says what is still held
+    assert not state.paused("s1") and state.paused("s2")
+    prompt("print report.pdf please", "s1")
+    assert decision(bash(f"printerkit print {f}", "s1")) == "allow"
+
+
+def test_a_pause_of_one_session_is_its_own(env, capsys):
+    assert cli("pause", "--session", "s1") == 0
+    assert state.paused("s1") and not state.paused("s2")
+    cli("pause")
+    capsys.readouterr()
+    assert cli("resume", "--session", "s1") == 0
+    assert "all printing is still paused" in capsys.readouterr().out and state.paused("s1")
+    cli("resume")
+    assert not state.paused("s1")
+
+
+# ---------------------------------------------------------------- one more copy of a job just sent
+
+
+def _sent_once(env, name="report.pdf"):
+    f = pdf(env["tmp"] / name, 3)
+    prompt(f"print {name} please")
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+    return f
+
+
+@pytest.mark.parametrize(
+    "words", ["one more copy please", "print report.pdf once more", "print report.pdf again", "réimprime report.pdf"]
+)
+def test_asking_for_one_more_copy_prints_one_more(env, words):
+    f = _sent_once(env)
+    prompt(words)
+    assert decision(bash(f"printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0 and len(env["sent"]) == 2
+    bash(f"printerkit print {f}")  # a retry of the command: the message asked for one
+    assert cli("print", f) == 0 and len(env["sent"]) == 2
+
+
+def test_a_repeat_nobody_asked_for_is_refused(env):
+    f = _sent_once(env)
+    prompt("print report.pdf please")
+    assert decision(bash(f"printerkit print {f}")) == "deny"
+    fp = engine.job_spec(engine.print_parser().parse_args([f]))["fp"]
+    state.mint_grant(fp, by="hook", ttl_s=60, session="s1", turn_id="t9", words="print report.pdf please")
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+
+
+def test_a_yes_to_the_question_prints_the_repeat(env):
+    rules_now = rules.load()
+    rules_now["mode"] = "ask_always"
+    rules.save(rules_now)
+    f = pdf(env["tmp"] / "report.pdf", 3)
+    for n in (1, 2):
+        prompt("print report.pdf")
+        assert decision(bash(f"printerkit print {f}")) == "deny"  # asked first, each time
+        assert "confirmed" in json.dumps(prompt("yes"))
+        assert decision(bash(f"printerkit print {f}")) == "allow"
+        assert cli("print", f) == 0 and len(env["sent"]) == n
+
+
+def test_a_yes_older_than_the_print_does_not_repeat_it(env):
+    f = _sent_once(env)
+    fp = engine.job_spec(engine.print_parser().parse_args([f]))["fp"]
+    state.mint_grant(fp, by="terminal", ttl_s=60)
+    grant = state.peek_grant(fp)
+    state._write(state._dir("grants") / f"{fp}.json", {**grant, "minted": grant["minted"] - 3600})
+    assert cli("print", f) == 0 and len(env["sent"]) == 1
+    state.mint_grant(fp, by="terminal", ttl_s=60)
+    assert cli("print", f) == 0 and len(env["sent"]) == 2

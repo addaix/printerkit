@@ -482,15 +482,24 @@ def cmd_approve(a):
 def cmd_pause(a):
     from .guard import state
 
-    state.pause(a.session or "all", "user")
-    return "printing paused"
+    state.pause(a.session or state._ALL_SESSIONS, "user")
+    return "printing paused" + (f" for session {a.session}" if a.session else "")
 
 
 def cmd_resume(a):
     from .guard import state
 
-    state.resume(a.session or "all")
-    return "printing resumed"
+    if a.session:
+        state.resume(a.session)
+    else:  # what holds the caller: the pause of all printing, and its own session's (the hook saw which)
+        state.resume(state._ALL_SESSIONS)
+        state.resume(state.hook_session())
+    if a.session and state.paused(a.session):
+        return "all printing is still paused; `printerkit resume` lifts that"
+    left = [s for s in state._paused_sessions() if s != a.session]
+    if not left:
+        return "printing resumed"
+    return f"printing resumed; still paused in: {', '.join(left)} (`printerkit resume --session ID`)"
 
 
 def cmd_ledger(a):
@@ -668,8 +677,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     verb("pending", cmd_pending, "open questions waiting for the user's yes")
     verb("approve", cmd_approve, "approve a pending question (the user's own terminal only)").add_argument("id")
-    verb("pause", cmd_pause, "pause all printing").add_argument("--session")
-    verb("resume", cmd_resume, "resume printing").add_argument("--session")
+    verb("pause", cmd_pause, "pause all printing").add_argument("--session", help="pause this one only")
+    verb("resume", cmd_resume, "resume printing").add_argument("--session", help="this one only")
     p = verb("ledger", cmd_ledger, "decisions, prints, maintenance and rule changes")
     p.add_argument("-n", type=int, default=30)
     p.add_argument("--event")

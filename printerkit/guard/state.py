@@ -130,7 +130,15 @@ def restore_grant(permit: dict, env=None):
 def mint_grant(fp: str, *, by: str, ttl_s: int, session: str = "", turn_id: str = "", words: str = "", env=None):
     _write(
         _dir("grants", env) / f"{fp}.json",
-        {"fp": fp, "by": by, "session": session, "turn": turn_id, "words": words[:300], "expires": time.time() + ttl_s},
+        {
+            "fp": fp,
+            "by": by,
+            "session": session,
+            "turn": turn_id,
+            "words": words[:300],
+            "minted": time.time(),
+            "expires": time.time() + ttl_s,
+        },
     )
 
 
@@ -152,6 +160,10 @@ def peek_grant(fp: str, env=None) -> dict:
 # ------------------------------------------------------------------ pause
 
 
+#: the session name a pause of all printing is filed under
+_ALL_SESSIONS = "all"
+
+
 def pause(session: str, why: str, env=None):
     _write(_dir("paused", env) / f"{_safe(session)}.json", {"since": time.time(), "why": why})
 
@@ -163,7 +175,14 @@ def resume(session: str, env=None):
 
 
 def paused(session: str, env=None) -> dict:
-    return _read(_dir("paused", env) / f"{_safe(session)}.json") or {}
+    """The pause that holds ``session``: its own, else the one of all printing; ``{}`` if neither."""
+    folder = _dir("paused", env)
+    return _read(folder / f"{_safe(session)}.json") or _read(folder / f"{_ALL_SESSIONS}.json") or {}
+
+
+def _paused_sessions(env=None) -> list:
+    """The sessions with a pause of their own (as their file names spell them), not the pause of all."""
+    return sorted(p.stem for p in _dir("paused", env).glob("*.json") if p.stem != _ALL_SESSIONS)
 
 
 # ------------------------------------------------------------------ ledger
