@@ -280,9 +280,13 @@ _ANAPHOR = re.compile(
     r"|le document|la feuille|les fichiers))?(?: (?:stp|svp|s'il te plait|maintenant|aussi|encore|c'est tout))*\W*$"
 )
 _AGAIN = re.compile(
-    r"\b(?:again|another|one more|once more|reprint|redo|second copy|extra copy)\b"
-    r"|\b(?:encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau|refais)\b"
+    r"\b(?:again|another|one more(?! (?:thing|question|point))|once more|reprint|second copy|extra copy)\b"
+    r"|\b(?:(?<!pas )encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau)\b"
 )
+
+_REDO = re.compile(r"\b(?:redo|refais)\b")
+#: a clause this short that says "redo" says it of the print the message is about
+_ALONE_WORDS = 3
 
 _YES_WORDS = (
     r"y",
@@ -470,12 +474,16 @@ def classify(prompt, rules=None):
     ]
     verdicts = [_clause(c, rules, rx) for c in clauses] or [Verdict("none")]
     kinds = {v.kind for v in verdicts}
+    again = bool(_AGAIN.search(text)) or any(  # "redo the chart" is another task: there, only of the print
+        _REDO.search(c) and (v.kind.startswith("paper") or len(c.split()) <= _ALONE_WORDS)
+        for c, v in zip(clauses, verdicts)
+    )
     if "negated" in kinds and kinds & {"paper_explicit", "paper_target", "paper_anaphoric"}:
         return Verdict("conflict", "conflict", "asks to print one thing and not to print another")
     if len(text.split()) > rules.get("short_message_words", 40):  # a telling-off is short; a long text is a brief
         verdicts = [v for v in verdicts if v.kind not in ("stop", "scolding", "standing_rule")] or [Verdict("none")]
     best = min(verdicts, key=lambda v: _RANK.index(v.kind))
-    best.again = bool(_AGAIN.search(text))
+    best.again = again
     best.numbers = re.findall(r"\b\d+\b", text) + [
         w
         for w in ("two", "three", "four", "five", "deux", "trois", "quatre", "cinq", "both", "les deux")

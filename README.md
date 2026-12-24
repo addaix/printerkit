@@ -28,8 +28,8 @@ Agents misread "print" (on screen or on paper?), retry a command that already wo
 
 - `print report.pdf` (a printable file named in your own message) goes through; "print the results" (screen output) does not.
 - More than `limits.max_pages` pages (20 by default) per request, more than `limits.pages_per_day` (100), copies you didn't state, or a file you didn't name: the agent asks one question, which can carry the rule change ("Reply yes, no, or 'always' to raise the limit to 50").
-- The same job twice within ten minutes is refused unless you said "again".
-- "Stop printing" cancels the agent's queued jobs and pauses printing. Telling the agent off ("I didn't ask you to print that") does the same and proposes the one rule change that would have stopped that print.
+- The same job twice within ten minutes is refused unless you asked for a repeat ("again", "one more copy") or said yes to a question about it.
+- "Stop printing" cancels the agent's queued jobs and pauses printing. Telling the agent off ("I didn't ask you to print that") does the same and proposes the one rule change that would have stopped that print. `printerkit pause` pauses every session; "resume printing" lifts the pause.
 - Rules change by asking the agent. A stricter rule applies at once; a looser one applies only when your own message states it ("raise the page limit to 50"), otherwise it asks.
 - Other routes (`lp`, `lpr`, `enscript`, office suites, raw IPP or port 9100 uploads) are blocked and pointed to `printerkit print`.
 

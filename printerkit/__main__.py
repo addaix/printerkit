@@ -482,15 +482,25 @@ def cmd_approve(a):
 def cmd_pause(a):
     from .guard import state
 
-    state.pause(a.session or "all", "user")
-    return "printing paused"
+    state.pause(a.session or state._ALL_SESSIONS, "user")
+    return "printing paused" + (f" for session {a.session}" if a.session else "")
 
 
 def cmd_resume(a):
     from .guard import state
 
-    state.resume(a.session or "all")
-    return "printing resumed"
+    if a.session:
+        state.resume(a.session)
+    else:  # (the hook that let an agent run this has lifted that session's own pause)
+        state.resume(state._ALL_SESSIONS)
+    if a.session and state.paused(a.session):
+        return "all printing is still paused; `printerkit resume` lifts that"
+    if not (left := state._paused_sessions()):
+        return "printing resumed"
+    return (
+        f"printing resumed; still paused in: {', '.join(left)} "
+        "(the user's own terminal lifts one with `printerkit resume --session ID`)"
+    )
 
 
 def cmd_ledger(a):
@@ -668,8 +678,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     verb("pending", cmd_pending, "open questions waiting for the user's yes")
     verb("approve", cmd_approve, "approve a pending question (the user's own terminal only)").add_argument("id")
-    verb("pause", cmd_pause, "pause all printing").add_argument("--session")
-    verb("resume", cmd_resume, "resume printing").add_argument("--session")
+    verb("pause", cmd_pause, "pause all printing").add_argument("--session", help="pause this one only")
+    verb("resume", cmd_resume, "resume printing").add_argument("--session", help="this one only")
     p = verb("ledger", cmd_ledger, "decisions, prints, maintenance and rule changes")
     p.add_argument("-n", type=int, default=30)
     p.add_argument("--event")

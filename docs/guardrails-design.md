@@ -25,7 +25,7 @@ Why it was loosened: the earlier default (`printable_target`: the order had to n
 | R5 | **Page limit.** At most 20 printed pages per user message: pages x copies, all jobs of that message added up. 20 passes, 21 asks. An unreadable page count counts as over. | 20 | ASK, offering to raise it | `limits.max_pages` |
 | R6 | **Copies.** More than one copy only when the number is in the user's words. | on | ASK | `limits.copies_must_be_stated` |
 | R7 | **Daily budget.** At most 100 printed pages per rolling 24 hours, all sessions. | 100 | ASK, offering to raise it | `limits.pages_per_day` |
-| R8 | **No duplicates.** The same job is not sent twice within 10 minutes unless the user says "again". A retry after an error is a duplicate. | 600 s | DENY, reported as "already sent" | `dedupe.*` |
+| R8 | **No duplicates.** The same job is not sent twice within 10 minutes unless the user asks for a repeat ("again", "one more copy", "encore") or answers yes to a question about it. One such message is worth one repeat. A retry after an error is a duplicate. | 600 s | DENY, reported as "already sent" | `dedupe.*` |
 | R9 | **Printer ready.** Nothing is queued to a printer that does not answer. | `wait` | ASK ("switch it on and say go") | `offline.policy` |
 | R10 | **"No" wins.** "Don't print", "stop printing" or a telling-off: nothing prints; "stop" also cancels what is queued and pauses printing for the session, and so does a telling-off when this session printed recently. | on | DENY | none |
 | R11 | **Multi-pass jobs.** Manual duplex is one authorisation; the second pass goes only after the first completed and the user said to continue. | on | wait for the user | `multipass.*` |
@@ -737,7 +737,7 @@ The earlier guard's tests carry over unchanged in spirit: every spelling of `lp`
 | `printerkit offer FILE [same options]` | Registers an offer and prints the one line to end the reply with | Sends nothing. |
 | `printerkit maintain ACTION [--printer P]` | Same gate, maintenance tiers | `printerkit maintain --list` shows actions, tiers and costs for the printer. |
 | `printerkit pending` / `printerkit approve ID` / `printerkit reject ID` | Lists pendings; the user approves or rejects one in their own terminal | `approve` refuses without a terminal on standard input. |
-| `printerkit pause` / `printerkit resume` | Pauses or resumes all printing | Resume is a loosening. |
+| `printerkit pause` / `printerkit resume` | Pauses or resumes all printing (`--session ID`: that session only). `resume` without one, run by an agent on the user's words, also lifts that session's own pause | Resume is a loosening. |
 | `printerkit queue [list / cancel [ID] / release ID]` | The print system's queue, through the same rules | Releasing prints, so it is gated. |
 | `printerkit rules show [--json] [--explain]` | The rules as a table, one line of explanation each | |
 | `printerkit rules get KEY` | One value | |
