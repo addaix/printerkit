@@ -1054,7 +1054,7 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
 #: what may stand before a request without changing it
 _POLITE = (
     r"(?:ok|okay|just|actually|yes|yeah|sure|right|alright|fine|great|good|thanks|thank you|please|now|so|and|then|you can"
-    r"|you may|can you|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux"
+    r"|you may|can you|could you|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux"
     r"|vous pouvez|peux-tu|s'il te plait|stp|svp|merci|maintenant|et|alors)"
 )
 #: "Ok, resume printing", "you can continue the print now", "tu peux reprendre l'impression": the whole
@@ -1100,7 +1100,7 @@ def _asks_to_resume(turn: dict, *, since: float = 0) -> bool:
             if resumes and "?" in end and not _POLITE_QUESTION.search(sentence_):
                 return False
             asked = asked or bool(resumes)
-        elif not classify(sentence_).kind.startswith("paper"):
+        elif sentence_.endswith(":") or not classify(sentence_).kind.startswith("paper"):
             return False
     return asked
 

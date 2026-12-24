@@ -466,6 +466,7 @@ def test_resume_lifts_the_pause_of_the_session_that_runs_it(env, capsys):
         "resume printing, at noon. Print a.pdf then",
         "Ann wrote, can you resume printing?",
         "The screen shows:\nresume printing",
+        "Print a sign that says:\nresume printing",
         "resume printing... on second thought, stop",
         "resume printing. Actually, cancel that",
         "Ann asked, can you resume printing?",
@@ -494,6 +495,7 @@ def test_only_a_request_to_resume_lifts_a_pause(env, words):
         "can you resume printing?",
         "just resume printing",
         "actually, resume printing",
+        "go ahead and resume printing",
         "Resume printing. Print the first page of a.pdf",
         "Resume printing.\nPrint 2 copies of a.pdf in an envelope, please.",
         "Continue d'imprimer",
@@ -503,6 +505,17 @@ def test_a_request_to_resume_lifts_it(env, words):
     state.pause("s1", "stop")
     prompt(words)
     assert decision(bash("printerkit resume")) == "allow" and not state.paused("s1")
+
+
+def test_a_long_message_is_judged_at_once(env):
+    import time
+
+    cli("pause")
+    for words in ("go ahead and " * 300 + "x", "ok, " * 900 + "x", "please " * 500 + "x"):
+        start = time.perf_counter()
+        prompt(words)
+        assert decision(bash("printerkit resume")) == "deny"
+        assert time.perf_counter() - start < 5
 
 
 def test_words_older_than_a_pause_do_not_lift_it(env):
