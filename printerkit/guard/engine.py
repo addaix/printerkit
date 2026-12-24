@@ -1028,7 +1028,8 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         # the limits count what was sent, and nothing of this line was yet.
         if gated and sub in ("print", "maintain"):
             continue
-        gated, refusal = True, None
+        refusal = None
+        gated = gated or (sub in ("print", "maintain") and "--dry-run" not in argv and argv[1:2] != ["next"])
         if sub == "print":
             refusal = _gate_print(argv[1:], session, payload.get("cwd"), env)
         if sub == "maintain":
@@ -1054,7 +1055,7 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
 #: clause is the request, with no more than politeness around it. A question about it, a quote or a
 #: remark ("you continue printing!") starts another way; other work ("continue the print styles") goes on.
 _RESUME = re.compile(
-    r"(?:(?:ok|okay|yes|yeah|sure|right|alright|fine|great|good|thanks|please|now|so|and|then|you can|you may|can you"
+    r"(?:(?:ok|okay|just|yes|yeah|sure|right|alright|fine|great|good|thanks|please|now|so|and|then|you can|you may|can you"
     r"|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux|vous pouvez|peux-tu"
     r"|s'il te plait|stp|svp|maintenant|et|alors) )*"
     r"(?:resume|continue|reprends|reprenez|reprendre|continuer)"
@@ -1066,7 +1067,8 @@ _POLITE_QUESTION = re.compile(r"\b(?:can you|could you|peux-tu|tu peux|vous pouv
 #: a refusal, a later time or a condition anywhere in the message: not a request to resume now
 _NOT_NOW = re.compile(
     r"\b(?:after|once|when|if|until|till|unless|before|as soon as|later|tomorrow|tonight|don't|do not|never|not"
-    r"|no|nope|wait|keep|stay|leave|hold"
+    r"|no|nope|wait|keep|stay|leave|hold|stop|cancel|forget|actually|second thought|at \d\w*|in (?:an?|\d+)|first"
+    r"|says?|said|asks?|asked|tells?|told|dit|demande|arrete|annule|finalement|dans"
     r"|apres|quand|si|avant|des que|jusqu'a|plus tard|demain|ne|pas|non|attends|reste|garde|laisse)\b"
 )
 

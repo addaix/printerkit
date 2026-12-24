@@ -456,6 +456,12 @@ def test_resume_lifts_the_pause_of_the_session_that_runs_it(env, capsys):
         "resume printing?",
         "the button says: resume printing",
         "resume printing at 5pm",
+        "resume printing, at 5pm",
+        "resume printing, in an hour",
+        "resume printing... on second thought, stop",
+        "resume printing. Actually, cancel that",
+        "Ann asked, can you resume printing?",
+        "The dialog says:\nresume printing",
         "resume printing is a bad idea",
         "continue improving the docs",
         "continue the printerkit review",
@@ -478,6 +484,7 @@ def test_only_a_request_to_resume_lifts_a_pause(env, words):
         "reprends l'impression",
         "tu peux reprendre l'impression",
         "can you resume printing?",
+        "just resume printing",
         "Continue d'imprimer",
     ],
 )
@@ -714,6 +721,15 @@ def test_one_line_gets_one_yes_to_print(env):
     done = [cli("print", f) for f in files]
     assert done[0] == 0 and 0 not in done[1:]
     assert len([cmd for cmd in env["sent"] if cmd[0] == "lp"]) == 1
+
+
+def test_a_line_that_resumes_then_prints_prints(env):
+    f = pdf(env["tmp"] / "a.pdf", 3)
+    prompt("stop printing")
+    assert decision(bash(f"printerkit print {f}")) == "deny"
+    prompt("Resume printing. Print a.pdf")
+    assert decision(bash(f"printerkit resume && printerkit print --dry-run {f} && printerkit print {f}")) == "allow"
+    assert cli("print", f) == 0
 
 
 @pytest.mark.parametrize("pages, mode", [(3, None), (3, "ask_always"), (12, None)])
