@@ -280,11 +280,12 @@ _ANAPHOR = re.compile(
     r"|le document|la feuille|les fichiers))?(?: (?:stp|svp|s'il te plait|maintenant|aussi|encore|c'est tout))*\W*$"
 )
 _AGAIN = re.compile(
-    r"\b(?:again|another|one more|once more|reprint|redo|second copy|extra copy)\b"
-    r"|\b(?:(?<!pas )encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau|refais)\b"
+    r"\b(?:again|another|one more|once more|reprint|second copy|extra copy)\b"
+    r"|\b(?:(?<!pas )encore|reimprime\w*|une autre|un autre|de nouveau|a nouveau)\b"
 )
 
-#: a clause this short that says "again" says it of the print the message is about
+_REDO = re.compile(r"\b(?:redo|refais)\b")
+#: a clause this short that says "redo" says it of the print the message is about
 _ALONE_WORDS = 3
 
 _YES_WORDS = (
@@ -473,8 +474,8 @@ def classify(prompt, rules=None):
     ]
     verdicts = [_clause(c, rules, rx) for c in clauses] or [Verdict("none")]
     kinds = {v.kind for v in verdicts}
-    again = any(  # said of the print ("print it again"), or alone ("Again, please."); not of another task
-        _AGAIN.search(c) and (v.kind.startswith("paper") or len(c.split()) <= _ALONE_WORDS)
+    again = bool(_AGAIN.search(text)) or any(  # "redo the chart" is another task: there, only of the print
+        _REDO.search(c) and (v.kind.startswith("paper") or len(c.split()) <= _ALONE_WORDS)
         for c, v in zip(clauses, verdicts)
     )
     if "negated" in kinds and kinds & {"paper_explicit", "paper_target", "paper_anaphoric"}:

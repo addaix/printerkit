@@ -34,7 +34,7 @@ from pathlib import Path
 from ..util import PrinterkitError
 from . import rules as rules_mod
 from . import state
-from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate, own_words
+from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
 MAINT_TIERS = {
@@ -422,9 +422,12 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
         ):
             return "ALLOW", "asked_by_name"
         return "ASK", {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job["tier"], "uses_a_lot_of_ink")
+    verdict = _verdict_from_turn(turn, rules, env)
+    asked_first = PASS2.match(job.get("file", "")) or mode == "ask_always"
+    if asked_first and not verdict.again and state.last_send(job["fp"], within_s=rules["dedupe"]["window_s"], env=env):
+        return "DENY", "duplicate"  # a retry: no question, whose yes would print it twice
     if PASS2.match(job.get("file", "")):
         return "ASK", "multipass_reload"  # the backs print only after the user says the stack is reloaded
-    verdict = _verdict_from_turn(turn, rules, env)
     if mode == "ask_always" and verdict.kind not in ("stop", "scolding", "negated"):
         return "ASK", "ask_always"
     if rules["evidence"]["require_user_origin"] is False and turn.get("origin") != "human":
@@ -1015,14 +1018,18 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
         sub = argv[0]
         if sub in ("approve", "guard"):
             return _deny(f"printerkit: `printerkit {sub}` is for the user's own terminal or the hooks, not for agents.")
+        refusal = None  # an allowed command says nothing of the next one on the line
         if sub == "print":
-            return _gate_print(argv[1:], session, payload.get("cwd"), env)
+            refusal = _gate_print(argv[1:], session, payload.get("cwd"), env)
         if sub == "maintain":
-            return _gate_maintain(argv[1:], session, env)
+            refusal = _gate_maintain(argv[1:], session, env)
         if sub == "rules":
-            return _gate_rules(argv[1:], session, env)
+            refusal = _gate_rules(argv[1:], session, env)
+        if refusal:
+            return refusal
         if sub == "resume":
-            if not _asks_to_resume(state.turn(session, env)):
+            since = max(state.paused(s, env).get("since", 0) for s in (session, state._ALL_SESSIONS))
+            if not _asks_to_resume(state.turn(session, env), since=since):
                 return _deny("printerkit: printing stays paused until the user says 'resume printing' themselves.")
             if any(a.startswith("--s") and a.partition("=")[2] != session for a in argv[1:]):
                 return _deny(
@@ -1033,32 +1040,46 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
     return None
 
 
-#: "resume printing", "reprends l'impression", "you can continue the print now"
+#: "Ok, resume printing", "you can continue the print now", "tu peux reprendre l'impression": the clause
+#: is the request itself, with no more than politeness before it. A question about it, a quote or a
+#: remark ("you continue printing!") starts another way.
 _RESUME = re.compile(
-    r"\b(?:resume|continue|reprends|reprenez)(?: (?:all|with|my|your|the|les|mes|tes|vos))*"
-    r" (?:l'|d'|a )?(?:print|impr)\w*"
+    r"(?:(?:ok|okay|yes|yeah|sure|right|alright|fine|great|good|thanks|please|now|so|and|then|you can|you may|can you"
+    r"|could you|go ahead and|go ahead|let's|i want you to|oui|d'accord|bon|bien|vas-y|tu peux|vous pouvez|peux-tu"
+    r"|s'il te plait|stp|svp|maintenant|et|alors) )*"
+    r"(?:resume|continue|reprends|reprenez|reprendre|continuer)"
+    r" (?:(?:all|with|my|your|the|paused|les|mes|tes|vos) )*(?:l'|d'|a )?(?:print|impr)\w*(?: .*)?"
 )
-#: what turns such a clause into something else: a prohibition, a question about it, a condition
-_NOT_RESUME = re.compile(
-    r"\b(?:don't|dont|do not|not|never|cannot|can't|won't|ne|pas|why|did|does|when|if|until|before|unless"
-    r"|pourquoi|quand|si|avant)\b|\bn'"
+#: a later time or a condition anywhere in the sentence: not a request to resume now
+_NOT_NOW = re.compile(
+    r"\b(?:after|once|when|if|until|till|unless|before|as soon as|later|tomorrow|tonight|don't|do not|never|not"
+    r"|apres|quand|si|avant|des que|jusqu'a|plus tard|demain|ne|pas)\b"
 )
 
 
-def _asks_to_resume(turn: dict) -> bool:
-    """Whether the user's own message asks to print again after a pause.
+def _asks_to_resume(turn: dict, *, since: float = 0) -> bool:
+    """Whether the user's own message, sent after the pause (``since``), asks to print again.
 
-    >>> said = lambda words, origin="human": _asks_to_resume({"words": words, "origin": origin})
-    >>> said("ok, resume printing"), said("Reprends l'impression"), said("don't resume printing yet")
+    >>> said = lambda words, origin="human": _asks_to_resume({"words": words, "origin": origin, "time": 5})
+    >>> said("Ok, resume printing"), said("Tu peux reprendre l'impression"), said("don't resume printing yet")
     (True, True, False)
-    >>> said("why do you continue printing?"), said("resume printing", "peer")
+    >>> said("how do I resume printing?"), said("resume printing after I load the paper")
+    (False, False)
+    >>> said("resume printing", "peer"), _asks_to_resume({"words": "resume printing", "origin": "human"}, since=9)
     (False, False)
     """
-    words = turn.get("words", "")
-    if turn.get("origin") != "human" or classify(words).kind in ("stop", "scolding", "negated", "conflict"):
+    from .classify import own_words
+
+    if turn.get("origin") != "human" or turn.get("time", 0) < since:
         return False
-    clauses = re.split(r"[.,;:!?\n]+", own_words(words))
-    return any(_RESUME.search(c) and not _NOT_RESUME.search(c) for c in clauses)
+    if classify(turn.get("words", "")).kind in ("stop", "scolding", "negated", "conflict"):
+        return False
+    for sentence_ in re.split(r"[.;!?\n]+", own_words(turn.get("words", ""))):
+        if not _NOT_NOW.search(sentence_) and any(
+            _RESUME.fullmatch(clause.strip()) for clause in re.split(r"[,:]", sentence_)
+        ):
+            return True
+    return False
 
 
 def _gate_print(argv, session, cwd, env=None):
@@ -1072,7 +1093,8 @@ def _gate_print(argv, session, cwd, env=None):
         job = job_spec(ns, cwd=cwd, env=env)
     except Exception as e:  # noqa: BLE001
         return _deny(f"printerkit: NOT PRINTED. {e}. Use an absolute path to an existing file.")
-    if state.peek_grant(job["fp"], env) and not state.paused(session, env):
+    grant = state.peek_grant(job["fp"], env)
+    if grant and not state.paused(session, env) and not _pause_over(grant, env):
         return None  # the user already said yes to this exact job (their reply, or their terminal)
     outcome, code = decide(job, session, env)
     if outcome == "ALLOW":
