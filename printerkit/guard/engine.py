@@ -27,6 +27,7 @@ import argparse
 import fnmatch
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -593,12 +594,14 @@ def _apply_always(change: dict, *, because: str, env=None) -> dict | None:
     from .. import printers
 
     printer = change.get("printer")
+    if "printer" not in change or (printer and printer not in printers.load(env)["printers"]):
+        return None  # by its own name: an alias may name another printer by now
     try:
         rules = printers.effective_rules(rules_mod.load(env), printers.load(env), printer) if printer else None
         old, new = rules_mod.plan_change(rules or rules_mod.load(env), change["key"], change["op"], change["value"])
     except PrinterkitError:
         return None
-    if "printer" not in change or rules_mod.direction(change["key"], old, new) != "looser":
+    if rules_mod.direction(change["key"], old, new) != "looser":
         return None
     return _apply_rule_change(change, because=because, how="reply", printer=printer, env=env)
 
@@ -667,10 +670,11 @@ def _telling_off(kind: str, session: str, rules: dict, env=None) -> str:
             {"kind": "rule", "fp": state.fingerprint(proposal), "label": proposal["text"], "change": proposal},
             env,
         )
-        where = f' --printer "{proposal["printer"]}"' if proposal.get("printer") else ""
+        where = f" --printer {shlex.quote(proposal['printer'])}" if proposal.get("printer") else ""
         offer = (
             f'offer exactly this change: "{proposal["text"]}" (proposal {pend["id"]}). If they say yes, run '
-            f'`printerkit rules {proposal["op"]} {proposal["key"]} "{proposal["value"]}"{where} --because "<their words>"`.'
+            f"`printerkit rules {proposal['op']} {proposal['key']} {shlex.quote(str(proposal['value']))}{where} "
+            '--because "<their words>"`.'
         )
     else:
         offer = "offer to make every print ask first (`printerkit rules set mode ask_always`)."

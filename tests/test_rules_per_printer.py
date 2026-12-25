@@ -1,6 +1,9 @@
 """A rule change for one printer starts from that printer's own rules, and an "always" reply
 changes the rule that stopped the job. Temporary config; ``lp`` is stubbed, nothing prints."""
 
+import re
+import shlex
+
 import pytest
 from test_guard_flow import bash, cli, decision, env, pdf, prompt  # noqa: F401 - env is a fixture
 
@@ -114,13 +117,28 @@ def _removed_since(env):  # noqa: F811
     printers.save(reg)
 
 
+def _all_removed_since(env):  # noqa: F811
+    printers.save({**printers.load(), "printers": {}})
+
+
+def _another_took_its_name_since(env):  # noqa: F811
+    _removed_since(env)
+    reg = printers.load()
+    printers.add(reg, "photo", queue="Photo_Q", aliases=["laser"], make_default=False)
+    printers.set_override(reg, "photo", "limits.max_pages", 2)
+    printers.save(reg)
+
+
 def _asked_by_an_older_version(env):  # noqa: F811
     item = state.pending("s1")
     del item["always"]["printer"]
     state.save_pending("s1", item)
 
 
-@pytest.mark.parametrize("since", [_raised_since, _removed_since, _asked_by_an_older_version])
+@pytest.mark.parametrize(
+    "since",
+    [_raised_since, _removed_since, _all_removed_since, _another_took_its_name_since, _asked_by_an_older_version],
+)
 def test_always_changes_nothing_when_it_is_not_what_was_asked(env, since):  # noqa: F811
     _asked(env)
     since(env)
@@ -137,5 +155,22 @@ def test_a_telling_off_lowers_the_limit_of_the_printer_that_printed(env, printer
     state.record("sent", **sent)
     said = str(prompt("why did you print that?! I did not ask you to print"))
     own_limit = printer == "laser"
-    assert 'rules set limits.max_pages "14"' in said
-    assert ('--printer "laser"' in said) == own_limit == ("page limit to 14, on laser" in said)
+    assert "rules set limits.max_pages 14 " in said
+    assert ("--printer laser " in said) == own_limit == ("page limit to 14, on laser" in said)
+    assert ("--printer" in said) == own_limit
+
+
+@pytest.mark.parametrize("name", ["the big one", "a$(id)", 'big "one"', "it's", "a`id`"])
+def test_the_command_to_relay_names_any_printer_as_one_word(env, name):  # noqa: F811
+    reg = printers.load()
+    printers.add(reg, name, queue="Odd_Q", make_default=False)
+    printers.set_override(reg, name, "limits.max_pages", 40)
+    printers.save(reg)
+    prompt("hello")
+    state.record("sent", file="b.pdf", pages_total=15, printer=name, session="s1", allowed_by="paper_explicit")
+    out = prompt("why did you print that?! I did not ask you to print")
+    command = re.search(r"`(printerkit rules .*) --because", out["hookSpecificOutput"]["additionalContext"]).group(1)
+    assert command.endswith(shlex.quote(name))  # a shell expands nothing in it
+    words = shlex.split(command)
+    assert words == ["printerkit", "rules", "set", "limits.max_pages", "14", "--printer", name]
+    assert cli(*words[1:]) == 0 and own(name)["limits"]["max_pages"] == 14
