@@ -19,6 +19,8 @@ guard enforces it in the CLI (``printerkit maintain ... --yes-from-user "<their 
 'deep_cleaning'
 >>> ACTIONS['ink_flush'].cost
 'a large amount of ink'
+>>> ACTIONS['ink_flush'].tier, canonical('alignment')
+(4, 'head_alignment')
 """
 
 from __future__ import annotations
@@ -30,13 +32,21 @@ from .util import PrinterkitError
 
 @dataclass(frozen=True)
 class Action:
+    """One row of :data:`ACTIONS`, the only list of maintenance actions: the guard takes its
+    tiers and names from here (vendor paths are in :data:`REACH`)."""
+
     key: str
     title: str
     cost: str  # what it consumes, in words the user understands
     uses_ink: bool
     uses_paper: bool
-    tier: int  # 0 free, 1 a little ink/paper, 2 more, 3 a lot
+    tier: int  # what the guard asks for: 1 a sheet or a little ink, 2 ink, 3 more ink, 4 a lot of ink or no way back
     when: str
+    names: tuple = ()  # as the user says it: English first (the label), then French; default: the key in words
+
+    def __post_init__(self):
+        if not self.names:
+            object.__setattr__(self, "names", (self.key.replace("_", " "),))
 
 
 ACTIONS = {
@@ -50,6 +60,7 @@ ACTIONS = {
             True,
             1,
             "prints are faint, streaked, or a colour is missing: look at the pattern before cleaning",
+            ("nozzle check", "vérification des buses"),
         ),
         Action(
             "cleaning",
@@ -57,8 +68,9 @@ ACTIONS = {
             "a small amount of ink",
             True,
             False,
-            1,
+            2,
             "the nozzle check pattern has gaps; at most twice in a row, with a nozzle check after each",
+            ("cleaning", "nettoyage"),
         ),
         Action(
             "deep_cleaning",
@@ -66,8 +78,9 @@ ACTIONS = {
             "more ink than a cleaning",
             True,
             False,
-            2,
+            3,
             "two cleanings did not fix the pattern",
+            ("deep cleaning", "nettoyage en profondeur"),
         ),
         Action(
             "ink_flush",
@@ -75,8 +88,9 @@ ACTIONS = {
             "a large amount of ink",
             True,
             False,
-            3,
+            4,
             "deep cleaning, 24 hours switched off but still plugged in, and deep cleaning again did not help",
+            ("ink flush", "purge"),
         ),
         Action(
             "head_alignment",
@@ -86,6 +100,7 @@ ACTIONS = {
             True,
             1,
             "ruled lines look broken or shifted, or colours are misregistered",
+            ("head alignment", "alignement des têtes"),
         ),
         Action(
             "alignment_values",
@@ -102,7 +117,7 @@ ACTIONS = {
             "no ink; the rollers turn (paper may be needed)",
             False,
             True,
-            0,
+            1,
             "paper does not feed, or feeds several sheets at once",
         ),
         Action(
@@ -111,14 +126,47 @@ ACTIONS = {
             "one sheet of paper",
             False,
             True,
-            0,
+            1,
             "the back of printed pages is smudged",
+        ),
+        Action(
+            "test_page",
+            "Test page",
+            "one sheet of paper and a little ink",
+            True,
+            True,
+            1,
+            "to see whether the printer prints at all",
+            ("test page", "page de test"),
+        ),
+        Action(
+            "firmware_update",
+            "Firmware update",
+            "no ink; the printer must stay on until it ends, and there may be no way back",
+            False,
+            False,
+            4,
+            "the maker's notes for a newer version name the problem",
+        ),
+        Action(
+            "factory_reset",
+            "Factory reset",
+            "no ink; every setting is lost, the network and the password included",
+            False,
+            False,
+            4,
+            "the printer is given away, or support asks for it",
         ),
     ]
 }
+ALIASES = {"alignment": "head_alignment"}
+#: What the guard needs before each action, aliases included.
+TIERS = {**{k: a.tier for k, a in ACTIONS.items()}, **{k: ACTIONS[v].tier for k, v in ALIASES.items()}}
 LADDER = [ACTIONS[k] for k in ("nozzle_check", "cleaning", "deep_cleaning", "ink_flush")]
 MAX_CLEANINGS_IN_A_ROW = 2
 REST_HOURS_BEFORE_SECOND_DEEP_CLEAN = 24
+#: Steps done within this many hours are about the same problem (it holds the 24-hour rest).
+SAME_PROBLEM_HOURS = 72
 
 # How each action is reached, per vendor. "web" is the path in the printer's own web page,
 # "panel" the path on the printer's buttons. Verified against the vendor's manual where noted.
@@ -178,6 +226,23 @@ def vendor_of(model: str) -> str:
     return ""
 
 
+def canonical(action: str) -> str:
+    """The key of an action given by its key or another name for it."""
+    return ALIASES.get(action, action)
+
+
+def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
+    """How often ``action`` was started on ``printer`` for the problem at hand, from the
+    ledger's ``maintenance`` rows (:data:`SAME_PROBLEM_HOURS`).
+
+    >>> rows = [{"action": "cleaning", "printer": "office", "time": t} for t in (0, 3.6e5, 3.7e5)]
+    >>> times_done(rows, "cleaning", printer="office", now=3.8e5), times_done(rows, "cleaning", printer="b", now=3.8e5)
+    (2, 0)
+    """
+    since = now - SAME_PROBLEM_HOURS * 3600
+    return sum(r.get("action") == action and r.get("printer") == printer and r.get("time", 0) >= since for r in rows)
+
+
 def next_step(last: str | None, *, attempts: dict | None = None) -> Action | None:
     """The next rung of the ladder after ``last`` (``None`` = start), given how many times each was done."""
     attempts = attempts or {}
@@ -204,7 +269,7 @@ def how_to(action: str, *, model: str = "", web_page: str = "") -> dict:
         "action": a.key,
         "title": a.title,
         "cost": a.cost,
-        "needs_yes": a.uses_ink or a.uses_paper,
+        "needs_yes": a.tier > 0,
         "when": a.when,
         "vendor": vendor or "unknown",
         "web_page": web_page,

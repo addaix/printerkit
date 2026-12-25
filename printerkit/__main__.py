@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from .util import PrinterkitError
@@ -259,10 +260,17 @@ def cmd_maintain(a):
     p = _profile(a.printer)
     model = p.get("model", "")
     if a.action in (None, "list"):
-        return [f"{k:<22} tier {engine.MAINT_TIERS.get(k, 0)}  {v.cost}" for k, v in maintenance.ACTIONS.items()]
+        return [f"{k:<22} tier {v.tier}  {v.cost}" for k, v in maintenance.ACTIONS.items()]
     if a.action == "next":
-        step = maintenance.next_step(a.after)
-        return maintenance.how_to(step.key, model=model) if step else "nothing further on the ladder: contact support"
+        after, times = a.after and maintenance.canonical(a.after), a.times
+        if after and times is None:  # it was done at least once: the user says so
+            rows = engine.state.ledger(100000, event="maintenance")
+            times = max(1, maintenance.times_done(rows, after, printer=p.get("name", ""), now=time.time()))
+        step = maintenance.next_step(after, attempts={after: times})
+        if not step:
+            return "nothing further on the ladder: contact support"
+        done = {"after": f"{after}, done {times}x (say otherwise with --times)"} if after else {}
+        return {**maintenance.how_to(step.key, model=model), **done}
     if a.action == "how":
         return maintenance.how_to(a.what, model=model, web_page=p.get("web_page", ""))
     if a.action == "probe":
@@ -279,17 +287,20 @@ def cmd_maintain(a):
         raise PrinterkitError(f"unknown action {a.action!r}; see `printerkit maintain list`")
     job = engine.maint_spec(a.action, p["name"])
     engine.authorize(job)
+    action = job["action"]
     if p.get("vendor") == "canon" and p.get("host"):
         from .vendors.canon_rui import RemoteUI
 
         ui = RemoteUI(p["host"])
         try:
-            ui.start(a.action)
+            ui.start(action)
         finally:
             ui.close()
-        engine.state.record("maintenance", action=a.action, printer=p["name"])
-        return f"started {a.action} on {p['name']}"
-    return maintenance.run_guided(a.action, model=model, web_page=p.get("web_page", ""))
+        engine.state.record("maintenance", action=action, printer=p["name"])
+        return f"started {action} on {p['name']}"
+    info = maintenance.run_guided(action, model=model, web_page=p.get("web_page", ""))
+    engine.state.record("maintenance", action=action, printer=p["name"], how="guided")
+    return info
 
 
 # ------------------------------------------------------------------ duplex
@@ -624,6 +635,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("what", nargs="?")
     p.add_argument("--printer", "-p")
     p.add_argument("--after", help="next: the last step done")
+    p.add_argument(
+        "--times", type=int, help="next: how many times it was done (default: what this tool started lately)"
+    )
 
     p = verb(
         "duplex",

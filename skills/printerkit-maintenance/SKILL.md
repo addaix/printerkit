@@ -14,7 +14,7 @@ description: Diagnose print-quality problems and run or guide printer maintenanc
 5. **Ink flush** (Canon; "power cleaning" or "system cleaning" elsewhere): last resort. Uses a great amount of ink and fills the waste-ink cartridge. Check the ink is above the lower line first.
 6. Then: support or repair.
 
-`printerkit maintain next --after cleaning` gives the next step; `printerkit maintain how ACTION` gives where to start it (web page path, panel path), its cost, and where in the manual that is stated.
+`printerkit maintain next --after cleaning` gives the next step. It counts the cleanings (or deep cleanings) this tool started on that printer in the last three days; when the user did one another way, say how many in all: `--after cleaning --times 2`. `printerkit maintain how ACTION` gives where to start it (web page path, panel path), its cost, and where in the manual that is stated.
 
 ## Starting an action
 

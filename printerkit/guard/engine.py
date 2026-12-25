@@ -32,33 +32,15 @@ import sys
 import time
 from pathlib import Path
 
+from .. import maintenance
 from ..util import PrinterkitError
 from . import rules as rules_mod
 from . import state
 from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
-MAINT_TIERS = {
-    "nozzle_check": 1,
-    "test_page": 1,
-    "head_alignment": 1,
-    "alignment": 1,
-    "roller_cleaning": 1,
-    "bottom_plate_cleaning": 1,
-    "cleaning": 2,
-    "deep_cleaning": 3,
-    "ink_flush": 4,
-    "firmware_update": 4,
-    "factory_reset": 4,
-}
-MAINT_NAMES = {
-    "nozzle_check": ("nozzle check", "vérification des buses"),
-    "cleaning": ("cleaning", "nettoyage"),
-    "deep_cleaning": ("deep cleaning", "nettoyage en profondeur"),
-    "ink_flush": ("ink flush", "purge"),
-    "head_alignment": ("head alignment", "alignement des têtes"),
-    "test_page": ("test page", "page de test"),
-}
+MAINT_TIERS = maintenance.TIERS
+MAINT_NAMES = {k: a.names for k, a in maintenance.ACTIONS.items()}
 LIMIT_STEPS = (25, 30, 40, 50, 75, 100, 150, 200, 300, 500)
 
 
@@ -192,6 +174,7 @@ def _second_pass(job: dict) -> dict | None:
 def maint_spec(action: str, printer: str | None, env=None) -> dict:
     _reg, prof, rules = _registry_and_rules(printer, env)
     name = prof["name"] if prof else (printer or "default")
+    action = maintenance.canonical(action)
     tier = MAINT_TIERS.get(action, 1)
     job = {"kind": "maintain", "action": action, "tier": tier, "printer": name}
     job["fp"] = state.fingerprint(
@@ -221,7 +204,7 @@ def next_limit(total: int, current: int) -> int:
 
 def _job_words(job: dict) -> str:
     if job.get("kind") == "maintain":
-        return MAINT_NAMES.get(job["action"], (job["action"].replace("_", " "),))[0]
+        return MAINT_NAMES[job["action"]][0]
     n = job.get("pages_total")
     pages = "unknown number of pages" if n is None else f"{n} page{'s' if n != 1 else ''}"
     if job.get("copies", 1) > 1:
@@ -1246,7 +1229,7 @@ def _refusal(outcome, code, job, session, env=None):
         "pick": code == "which_file",  # answered by naming a file, never by yes
     }
     if job.get("kind") == "maintain" and job["tier"] >= 4:
-        item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES.get(job["action"], (job["action"],))))
+        item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES[job["action"]]))
     pend = state.save_pending(session, item, env)
     return _deny(
         f"printerkit: NOT PRINTED. [ask - {code} - pending {pend['id']}]\nSay exactly this to the user, as "
