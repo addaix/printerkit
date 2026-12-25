@@ -262,15 +262,29 @@ def cmd_maintain(a):
     if a.action in (None, "list"):
         return [f"{k:<22} tier {v.tier}  {v.cost}" for k, v in maintenance.ACTIONS.items()]
     if a.action == "next":
-        after, times = a.after and maintenance.canonical(a.after), a.times
-        if after and times is None:  # it was done at least once: the user says so
-            rows = engine.state.ledger(100000, event="maintenance")
-            times = max(1, maintenance.times_done(rows, after, printer=p.get("name", ""), now=time.time()))
-        step = maintenance.next_step(after, attempts={after: times})
+        ladder = [rung.key for rung in maintenance.LADDER]
+        if a.after and a.after not in ladder:
+            raise PrinterkitError(f"{a.after!r} is no step of the ladder: {', '.join(ladder)}")
+        if a.times is not None and (a.times < 1 or not a.after):
+            raise PrinterkitError("--times goes with --after, and is 1 or more")
+        rows = engine.state.ledger(100000, event="maintenance")
+        done = {k: maintenance.times_done(rows, k, printer=p.get("name", ""), now=time.time()) for k in ladder}
+        if a.after:  # done at least once: the user says so
+            done[a.after] = a.times or max(1, done[a.after])
+        step = maintenance.next_step(a.after, attempts=done)
         if not step:
             return "nothing further on the ladder: contact support"
-        done = {"after": f"{after}, done {times}x (say otherwise with --times)"} if after else {}
-        return {**maintenance.how_to(step.key, model=model), **done}
+        out = maintenance.how_to(step.key, model=model)
+        if a.after:
+            out["counted"] = {k: n for k, n in done.items() if n}
+            out["counted_note"] = (
+                "steps this tool started itself lately; it cannot see those the user started: ask how many "
+                "there were in all, and give it with --after STEP --times N"
+            )
+        if step.key == a.after == "deep_cleaning":
+            hours = maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN
+            out["first"] = f"leave the printer switched off but plugged in for {hours} hours"
+        return out
     if a.action == "how":
         return maintenance.how_to(a.what, model=model, web_page=p.get("web_page", ""))
     if a.action == "probe":
@@ -288,9 +302,9 @@ def cmd_maintain(a):
     job = engine.maint_spec(a.action, p["name"])
     engine.authorize(job)
     action = job["action"]
-    if p.get("vendor") == "canon" and p.get("host"):
-        from .vendors.canon_rui import RemoteUI
+    from .vendors.canon_rui import ACTION_CGI, RemoteUI
 
+    if p.get("vendor") == "canon" and p.get("host") and action in ACTION_CGI:
         ui = RemoteUI(p["host"])
         try:
             ui.start(action)
@@ -298,9 +312,7 @@ def cmd_maintain(a):
             ui.close()
         engine.state.record("maintenance", action=action, printer=p["name"])
         return f"started {action} on {p['name']}"
-    info = maintenance.run_guided(action, model=model, web_page=p.get("web_page", ""))
-    engine.state.record("maintenance", action=action, printer=p["name"], how="guided")
-    return info
+    return maintenance.run_guided(action, model=model, web_page=p.get("web_page", ""))
 
 
 # ------------------------------------------------------------------ duplex
@@ -636,7 +648,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--printer", "-p")
     p.add_argument("--after", help="next: the last step done")
     p.add_argument(
-        "--times", type=int, help="next: how many times it was done (default: what this tool started lately)"
+        "--times",
+        type=int,
+        help="next: how many times that step was done in all (default: what this tool started lately)",
     )
 
     p = verb(

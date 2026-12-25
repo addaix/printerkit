@@ -110,6 +110,7 @@ ACTIONS = {
             True,
             1,
             "to see the current alignment settings",
+            ("alignment values print",),
         ),
         Action(
             "roller_cleaning",
@@ -244,8 +245,15 @@ def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
 
 
 def next_step(last: str | None, *, attempts: dict | None = None) -> Action | None:
-    """The next rung of the ladder after ``last`` (``None`` = start), given how many times each was done."""
+    """The next rung of the ladder after ``last`` (``None`` = start), given how many times each was done.
+    A nozzle check follows each cleaning, so after one the rung depends on the cleanings before it.
+
+    >>> next_step('nozzle_check', attempts={'cleaning': 2}).key
+    'deep_cleaning'
+    """
     attempts = attempts or {}
+    if last == "nozzle_check":
+        last = next((k for k in ("deep_cleaning", "cleaning") if attempts.get(k)), last)
     if last is None:
         return ACTIONS["nozzle_check"]
     if last == "nozzle_check":
@@ -259,6 +267,7 @@ def next_step(last: str | None, *, attempts: dict | None = None) -> Action | Non
 
 def how_to(action: str, *, model: str = "", web_page: str = "") -> dict:
     """Where to run ``action`` on this printer, what it costs, and when it is the right step."""
+    action = canonical(action)
     if action not in ACTIONS:
         raise PrinterkitError(f"unknown action {action!r}; known: {', '.join(ACTIONS)}")
     a = ACTIONS[action]

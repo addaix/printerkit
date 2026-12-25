@@ -6,7 +6,7 @@ import json
 import pytest
 from test_guard_flow import bash, cli, decision, env, prompt  # noqa: F401 - env is a fixture
 
-from printerkit import maintenance
+from printerkit import maintenance, printers
 from printerkit.guard import classify, engine, state
 
 #: What the guard asked for before the tables were one: none may ask for less.
@@ -31,28 +31,82 @@ def _next(capsys, *argv):
     return _json(capsys, "maintain", "next", *argv)["action"]
 
 
-def _do(action, *argv):
-    """The user orders ``action``, says yes to the question, and the agent runs it."""
-    words = maintenance.ACTIONS[action].names[0]
-    prompt(f"run a {words}")
-    command = " ".join(["printerkit maintain", action, *argv])
-    assert decision(bash(command)) == "deny"
-    prompt(f"yes, {words}")
-    assert decision(bash(command)) == "allow"
-    assert cli("maintain", action, *argv) == 0
+def _started(action, printer="office"):
+    """What the direct driver leaves in the ledger once it has started ``action``."""
+    state.record("maintenance", action=action, printer=printer)
 
 
 def test_the_ladder_goes_up_with_what_was_done(env, capsys):  # noqa: F811
     assert _next(capsys) == "nozzle_check"
     assert _next(capsys, "--after", "nozzle_check") == "cleaning"
-    _do("cleaning")
-    capsys.readouterr()
-    assert _next(capsys, "--after", "cleaning") == "cleaning"
-    _do("cleaning")
-    capsys.readouterr()
-    assert _next(capsys, "--after", "cleaning") == "deep_cleaning"
+    # each cleaning is followed by a nozzle check: either may be the last step done
+    for done, then in [
+        ("cleaning", "cleaning"),
+        ("cleaning", "deep_cleaning"),
+        ("deep_cleaning", "deep_cleaning"),
+        ("deep_cleaning", "ink_flush"),
+    ]:
+        _started(done)
+        assert _next(capsys, "--after", done) == then
+        _started("nozzle_check")
+        assert _next(capsys, "--after", "nozzle_check") == then
     # another printer has its own count
     assert _next(capsys, "--after", "cleaning", "--printer", "laser") == "cleaning"
+
+
+def test_a_second_deep_cleaning_waits_a_day(env, capsys):  # noqa: F811
+    assert "24 hours" in _json(capsys, "maintain", "next", "--after", "deep_cleaning")["first"]
+    assert "first" not in _json(capsys, "maintain", "next", "--after", "cleaning")
+
+
+def test_instructions_shown_are_no_step_done(env, capsys):  # noqa: F811
+    """The guided path only says where to click: nobody knows whether the user did."""
+    for _ in range(2):
+        prompt("run a deep cleaning")
+        bash("printerkit maintain deep_cleaning --printer laser")
+        prompt("yes")
+        assert cli("maintain", "deep_cleaning", "--printer", "laser") == 0
+        assert cli("maintain", "guided", "deep_cleaning", "--printer", "laser") == 0
+    capsys.readouterr()
+    assert _next(capsys, "--after", "deep_cleaning", "--printer", "laser") == "deep_cleaning"
+    assert not state.ledger(event="maintenance")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--after", "clean"),
+        ("--after", "head_alignment"),
+        ("--after", "cleaning", "--times", "0"),
+        ("--times", "2"),
+    ],
+)
+def test_a_question_the_ladder_cannot_answer_is_an_error(env, capsys, argv):  # noqa: F811
+    assert cli("maintain", "next", *argv) != 0
+    assert "contact support" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("action, cost", [("firmware_update", "no way back"), ("factory_reset", "setting is lost")])
+def test_an_action_without_a_way_back_says_what_it_costs(env, action, cost):  # noqa: F811
+    words = maintenance.ACTIONS[action].names[0]
+    prompt(f"run a {words}")
+    asked = str(bash(f"printerkit maintain {action}"))
+    assert f"Run a {words} on office?" in asked and cost in asked and "waste-ink" not in asked
+    assert "needs the action's name" in str(prompt("yes"))
+    assert "confirmed" in str(prompt(f"yes, {words}"))
+    assert decision(bash(f"printerkit maintain {action}")) == "allow"
+
+
+def test_an_action_the_direct_driver_lacks_is_guided(env, capsys, monkeypatch):  # noqa: F811
+    reg = printers.load()
+    reg["printers"]["office"].update(vendor="canon", host="printer.invalid")
+    printers.save(reg)
+    monkeypatch.setattr("printerkit.vendors.canon_rui.RemoteUI", lambda *a: pytest.fail("no direct call exists"))
+    prompt("print a test page")
+    bash("printerkit maintain test_page")
+    prompt("yes")
+    capsys.readouterr()
+    assert _json(capsys, "maintain", "test_page")["action"] == "test_page"
 
 
 @pytest.mark.parametrize(
