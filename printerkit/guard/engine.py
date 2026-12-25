@@ -32,33 +32,15 @@ import sys
 import time
 from pathlib import Path
 
+from .. import maintenance
 from ..util import PrinterkitError
 from . import rules as rules_mod
 from . import state
 from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
-MAINT_TIERS = {
-    "nozzle_check": 1,
-    "test_page": 1,
-    "head_alignment": 1,
-    "alignment": 1,
-    "roller_cleaning": 1,
-    "bottom_plate_cleaning": 1,
-    "cleaning": 2,
-    "deep_cleaning": 3,
-    "ink_flush": 4,
-    "firmware_update": 4,
-    "factory_reset": 4,
-}
-MAINT_NAMES = {
-    "nozzle_check": ("nozzle check", "vérification des buses"),
-    "cleaning": ("cleaning", "nettoyage"),
-    "deep_cleaning": ("deep cleaning", "nettoyage en profondeur"),
-    "ink_flush": ("ink flush", "purge"),
-    "head_alignment": ("head alignment", "alignement des têtes"),
-    "test_page": ("test page", "page de test"),
-}
+MAINT_TIERS = maintenance.TIERS
+MAINT_NAMES = {k: a.names for k, a in maintenance.ACTIONS.items()}
 LIMIT_STEPS = (25, 30, 40, 50, 75, 100, 150, 200, 300, 500)
 
 
@@ -192,6 +174,7 @@ def _second_pass(job: dict) -> dict | None:
 def maint_spec(action: str, printer: str | None, env=None) -> dict:
     _reg, prof, rules = _registry_and_rules(printer, env)
     name = prof["name"] if prof else (printer or "default")
+    action = maintenance.canonical(action)
     tier = MAINT_TIERS.get(action, 1)
     job = {"kind": "maintain", "action": action, "tier": tier, "printer": name}
     job["fp"] = state.fingerprint(
@@ -221,7 +204,7 @@ def next_limit(total: int, current: int) -> int:
 
 def _job_words(job: dict) -> str:
     if job.get("kind") == "maintain":
-        return MAINT_NAMES.get(job["action"], (job["action"].replace("_", " "),))[0]
+        return MAINT_NAMES[job["action"]][0]
     n = job.get("pages_total")
     pages = "unknown number of pages" if n is None else f"{n} page{'s' if n != 1 else ''}"
     if job.get("copies", 1) > 1:
@@ -257,11 +240,12 @@ SENTENCES = {
         "printer_not_ready": "Not printed: {printer} isn't answering (off, asleep or off the network), and a queued "
         "job would print whenever it wakes. Switch it on and say 'go', or say 'cancel'.",
         "not_asked": "Say 'print' and I'll send it to {printer} ({pages} pages).",
-        "uses_a_sheet": "Run a {job} on {printer}? It uses a sheet of paper and a little ink. Reply yes or no.",
-        "uses_ink": "Run a {job} on {printer}? It uses some ink. Reply yes or no.",
-        "uses_more_ink": "Run a {job} on {printer}? It uses more ink than a normal cleaning. Reply yes or no.",
-        "uses_a_lot_of_ink": "Run an {job} on {printer}? It uses a great amount of ink and fills the waste-ink "
+        "uses_a_sheet": "Run {a} {job} on {printer}? It uses {cost}. Reply yes or no.",
+        "uses_ink": "Run {a} {job} on {printer}? It uses some ink. Reply yes or no.",
+        "uses_more_ink": "Run {a} {job} on {printer}? It uses more ink than a normal cleaning. Reply yes or no.",
+        "uses_a_lot_of_ink": "Run {a} {job} on {printer}? It uses a great amount of ink and fills the waste-ink "
         "cartridge. Reply 'yes, {job}' to confirm, or no.",
+        "no_way_back": "Run {a} {job} on {printer}? It uses {cost}. Reply 'yes, {job}' to confirm, or no.",
         "loosen_rule": "Change your print rules: {diff}? Reply yes or no.",
         "multipass_reload": "Turn the printed stack as shown and put it back in the tray. Say 'done' when it's "
         "loaded, and I'll print the backs ({file}, {pages} pages) on {printer}.",
@@ -299,11 +283,20 @@ def sentence(code: str, job: dict, *, lang: str = "en", **extra) -> str:
         "ext": Path(job.get("file", "")).suffix.lstrip(".").lower(),
         "budget": rules["limits"]["pages_per_day"],
     }
+    if job.get("kind") == "maintain":
+        fields["a"] = "an" if fields["job"][0] in "aeiou" else "a"
+        fields["cost"] = maintenance.ACTIONS[job["action"]].cost
     fields.update(extra)
     fields.setdefault("total_today", total)
     fields.setdefault("new_budget", next_limit(fields["total_today"], fields["budget"]))
     template = SENTENCES.get(lang, {}).get(code) or SENTENCES["en"].get(code) or SENTENCES["en"]["not_an_order"]
     return template.format(**fields)
+
+
+def _maint_code(job: dict) -> str:
+    """Which question a maintenance action asks."""
+    last = "uses_a_lot_of_ink" if maintenance.ACTIONS[job["action"]].uses_ink else "no_way_back"
+    return {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job["tier"], last)
 
 
 def always_change(code: str, job: dict) -> dict | None:
@@ -439,7 +432,7 @@ def decide(job: dict, session: str, env=None) -> tuple[str, str]:
             and job["tier"] <= by_name
         ):
             return "ALLOW", "asked_by_name"
-        return "ASK", {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job["tier"], "uses_a_lot_of_ink")
+        return "ASK", _maint_code(job)
     verdict = _verdict_from_turn(turn, rules, env)
     window = rules["dedupe"]["window_s"]
     if any(
@@ -1246,7 +1239,7 @@ def _refusal(outcome, code, job, session, env=None):
         "pick": code == "which_file",  # answered by naming a file, never by yes
     }
     if job.get("kind") == "maintain" and job["tier"] >= 4:
-        item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES.get(job["action"], (job["action"],))))
+        item["named_reply"] = "|".join(map(re.escape, MAINT_NAMES[job["action"]]))
     pend = state.save_pending(session, item, env)
     return _deny(
         f"printerkit: NOT PRINTED. [ask - {code} - pending {pend['id']}]\nSay exactly this to the user, as "
@@ -1395,13 +1388,7 @@ def authorize(job: dict, *, env=None, interactive: bool = True) -> dict:
     if grant:
         return grant
     code = "ask_always"
-    text = (
-        sentence(code, job)
-        if job["kind"] == "print"
-        else sentence(
-            {1: "uses_a_sheet", 2: "uses_ink", 3: "uses_more_ink"}.get(job.get("tier", 1), "uses_a_lot_of_ink"), job
-        )
-    )
+    text = sentence(code if job["kind"] == "print" else _maint_code(job), job)
     if interactive and _tty_yes(f"printerkit: {text}"):
         return {"fp": job["fp"], "by": "terminal"}
     pend = state.save_pending(

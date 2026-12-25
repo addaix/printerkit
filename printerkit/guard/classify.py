@@ -16,6 +16,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from ..maintenance import TIERS
+
 # --------------------------------------------------------------------------------------------------------------------
 # Defaults (the rules file holds these; see the design document for the reasons)
 # --------------------------------------------------------------------------------------------------------------------
@@ -527,16 +529,14 @@ def classify_reply(prompt, *, max_words=12, max_words_go_on=30):
 # Maintenance: which action the user named, and whether they asked for it
 # --------------------------------------------------------------------------------------------------------------------
 
-MAINTENANCE = [  # (action, tier, names) - most expensive first, so "deep cleaning" is not read as "cleaning"
+_MAINT_WORDS = [  # (action, names) - most expensive first, so "deep cleaning" is not read as "cleaning"
     (
         "ink_flush",
-        4,
         r"ink flush|system cleaning|power cleaning|purge (?:d'encre|de l'encre|des encres)|rincage d'encre",
     ),
-    ("deep_cleaning", 3, r"deep[- ](?:print ?head )?clean\w*|nettoyage (?:en profondeur|approfondi|intensif)"),
+    ("deep_cleaning", r"deep[- ](?:print ?head )?clean\w*|nettoyage (?:en profondeur|approfondi|intensif)"),
     (
         "cleaning",
-        2,
         (
             r"(?:print ?head |head |nozzle )?cleaning|clean (?:the |my )?(?:print ?)?(?:heads?|nozzles)"
             r"|nettoy\w* (?:des |les |la |de la )?(?:tetes?|buses)|nettoyage"
@@ -544,19 +544,18 @@ MAINTENANCE = [  # (action, tier, names) - most expensive first, so "deep cleani
     ),
     (
         "alignment",
-        1,
         r"(?:print ?)?head alignment|align (?:the |my )?(?:print ?)?heads?|alignement (?:des |de la )?tetes?",
     ),
     (
         "nozzle_check",
-        1,
         (
             r"nozzle (?:check|test)(?: pattern)?|(?:verification|test|controle) des buses"
             r"|motif de (?:verification|controle)"
         ),
     ),
-    ("test_page", 1, r"test page|page de test|blank page|page blanche"),
+    ("test_page", r"test page|page de test|blank page|page blanche"),
 ]
+MAINTENANCE = [(action, TIERS[action], names) for action, names in _MAINT_WORDS]  # tiers: printerkit.maintenance
 _MAINT_VERB = (
     r"(?:run|do|perform|start|launch|print|execute|try|trigger|lance|lancer|fais|faire|effectue|effectuer"
     r"|imprime|imprimer|demarre|execute|refais)"
