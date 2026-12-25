@@ -72,3 +72,70 @@ def test_an_impatient_yes_offers_the_change_for_that_printer(env):  # noqa: F811
     bash(f"printerkit print {f} --printer laser")
     said = str(prompt("yes!! just print it already"))
     assert "set max pages to 75 for laser" in said
+
+
+def test_always_on_the_day_budget_and_on_the_extensions_of_a_printer(env):  # noqa: F811
+    reg = printers.load()
+    printers.set_override(reg, "laser", "limits.pages_per_day", 30)
+    printers.set_override(reg, "laser", "trigger.printable_extensions", ["pdf"])
+    printers.save(reg)
+    rules.apply_change("trigger.mode", "printable_target", old="order")
+    before = rules.load()
+    f = pdf(env["tmp"] / "book.pdf", 40)
+    prompt("print book.pdf on the laser")
+    assert "over_day_budget" in str(bash(f"printerkit print {f} --printer laser"))
+    prompt("yes, always")
+    assert own("laser")["limits"] == {"max_pages": 60, "pages_per_day": 40}
+    drawing = env["tmp"] / "plan.png"
+    drawing.write_bytes(b"\x89PNG")
+    prompt("print plan.png")
+    assert "extension_not_printable" in str(bash(f"printerkit print {drawing} --printer laser"))
+    prompt("yes, always")
+    assert own("laser")["trigger"]["printable_extensions"] == ["pdf", "png"]
+    assert rules.load() == before
+
+
+def _asked(env):  # noqa: F811
+    f = pdf(env["tmp"] / "book.pdf", 70)
+    prompt("print book.pdf on the laser")
+    bash(f"printerkit print {f} --printer laser")
+    return f
+
+
+def _raised_since(env):  # noqa: F811
+    reg = printers.load()
+    printers.set_override(reg, "laser", "limits.max_pages", 200)
+    printers.save(reg)
+
+
+def _removed_since(env):  # noqa: F811
+    reg = printers.load()
+    del reg["printers"]["laser"]
+    printers.save(reg)
+
+
+def _asked_by_an_older_version(env):  # noqa: F811
+    item = state.pending("s1")
+    del item["always"]["printer"]
+    state.save_pending("s1", item)
+
+
+@pytest.mark.parametrize("since", [_raised_since, _removed_since, _asked_by_an_older_version])
+def test_always_changes_nothing_when_it_is_not_what_was_asked(env, since):  # noqa: F811
+    _asked(env)
+    since(env)
+    before = printers.load(), rules.load()
+    said = str(prompt("yes, always"))
+    assert "confirmed" in said and "No rule was changed" in said  # the yes itself holds
+    assert (printers.load(), rules.load()) == before
+
+
+@pytest.mark.parametrize("printer", ["laser", "office"])
+def test_a_telling_off_lowers_the_limit_of_the_printer_that_printed(env, printer):  # noqa: F811
+    prompt("hello")
+    sent = {"file": "book.pdf", "pages_total": 15, "printer": printer, "session": "s1", "allowed_by": "paper_explicit"}
+    state.record("sent", **sent)
+    said = str(prompt("why did you print that?! I did not ask you to print"))
+    own_limit = printer == "laser"
+    assert 'rules set limits.max_pages "14"' in said
+    assert ('--printer "laser"' in said) == own_limit == ("page limit to 14, on laser" in said)

@@ -307,15 +307,19 @@ def sentence(code: str, job: dict, *, lang: str = "en", **extra) -> str:
 
 def always_change(code: str, job: dict) -> dict | None:
     """The rule change an 'always' reply makes, per reason code (or None). It changes the rule
-    that stopped the job: the printer's own where it has one (``printer``), else the shared."""
+    that stopped the job: the printer's own where it has one (``printer``), else the shared (None)."""
     change = _always_change(code, job)
     if change:
-        node = job.get("_own_rules") or {}
-        for part in change["key"].split("."):
-            node = node.get(part) if isinstance(node, dict) else None
-        if node is not None:
-            change["printer"] = job["printer"]
+        change["printer"] = job["printer"] if _has_own(job.get("_own_rules"), change["key"]) else None
     return change
+
+
+def _has_own(own_rules: dict | None, key: str) -> bool:
+    """Whether a printer's overrides set ``key`` (dotted)."""
+    node = own_rules or {}
+    for part in key.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node is not None
 
 
 def _always_change(code: str, job: dict) -> dict | None:
@@ -548,8 +552,12 @@ def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=
             )
         change = pend.get("always")
         if reply == "yes_always" and change:
-            entry = _apply_rule_change(change, because=prompt, how="reply", printer=change.get("printer"), env=env)
-            extra = f" Rule changed at their request: {entry['key']} {entry['old']} -> {entry['new']}; mention it in one short clause."
+            entry = _apply_always(change, because=prompt, env=env)
+            extra = (
+                f" Rule changed at their request: {entry['key']} {entry['old']} -> {entry['new']}; mention it in one short clause."
+                if entry
+                else " No rule was changed: the rules or the printers are not what they were when it was asked. Say so."
+            )
         elif frustrated and change:
             extra = (
                 f" They sounded impatient: after it prints, offer once: \"So I don't ask next time, "
@@ -577,6 +585,22 @@ def _change_words(change: dict) -> str:
     if change["op"] == "add":
         return f"add {change['value']} to {rule}{where}"
     return f"set {rule} to {change['value']}{where}"
+
+
+def _apply_always(change: dict, *, because: str, env=None) -> dict | None:
+    """Make the change an 'always' was asked for; None when it no longer raises that rule, when its
+    printer is gone, or when the question does not say whose rule it is (one an older version asked)."""
+    from .. import printers
+
+    printer = change.get("printer")
+    try:
+        rules = printers.effective_rules(rules_mod.load(env), printers.load(env), printer) if printer else None
+        old, new = rules_mod.plan_change(rules or rules_mod.load(env), change["key"], change["op"], change["value"])
+    except PrinterkitError:
+        return None
+    if "printer" not in change or rules_mod.direction(change["key"], old, new) != "looser":
+        return None
+    return _apply_rule_change(change, because=because, how="reply", printer=printer, env=env)
 
 
 def _apply_rule_change(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
@@ -636,16 +660,17 @@ def _telling_off(kind: str, session: str, rules: dict, env=None) -> str:
             ". Printing is paused for this session. Confirm in one sentence; do not print anything."
         )
     last = recent[-1]
-    proposal = propose_from(last)
+    proposal = propose_from(last, env)
     if proposal:
         pend = state.save_pending(
             session,
             {"kind": "rule", "fp": state.fingerprint(proposal), "label": proposal["text"], "change": proposal},
             env,
         )
+        where = f' --printer "{proposal["printer"]}"' if proposal.get("printer") else ""
         offer = (
             f'offer exactly this change: "{proposal["text"]}" (proposal {pend["id"]}). If they say yes, run '
-            f'`printerkit rules {proposal["op"]} {proposal["key"]} "{proposal["value"]}" --because "<their words>"`.'
+            f'`printerkit rules {proposal["op"]} {proposal["key"]} "{proposal["value"]}"{where} --because "<their words>"`.'
         )
     else:
         offer = "offer to make every print ask first (`printerkit rules set mode ask_always`)."
@@ -660,8 +685,19 @@ def _telling_off(kind: str, session: str, rules: dict, env=None) -> str:
     )
 
 
-def propose_from(sent: dict) -> dict | None:
-    """The narrowest rule change that would have stopped this print (from the ledger's ``allowed_by``)."""
+def propose_from(sent: dict, env=None) -> dict | None:
+    """The narrowest rule change that would have stopped this print (from the ledger's ``allowed_by``):
+    of the printer's own rule where it has one (``printer``), else of the shared."""
+    from .. import printers
+
+    change = _propose_from(sent)
+    prof = printers.load(env)["printers"].get(sent.get("printer")) or {}
+    if change and _has_own(prof.get("rules"), change["key"]):
+        change.update(printer=sent["printer"], text=f"{change['text']}, on {sent['printer']}")
+    return change
+
+
+def _propose_from(sent: dict) -> dict | None:
     why, target = sent.get("allowed_by", ""), sent.get("target", "")
     if why == "paper_target" and target:
         ext = Path(target).suffix.lstrip(".").lower()
