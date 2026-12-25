@@ -148,6 +148,7 @@ def job_spec(ns, *, cwd: str | None = None, env=None) -> dict:
     )
     job["fp"] = _print_fp(job)
     job["_rules"] = rules
+    job["_own_rules"] = (prof or {}).get("rules") or {}
     return job
 
 
@@ -305,7 +306,19 @@ def sentence(code: str, job: dict, *, lang: str = "en", **extra) -> str:
 
 
 def always_change(code: str, job: dict) -> dict | None:
-    """The rule change an 'always' reply makes, per reason code (or None)."""
+    """The rule change an 'always' reply makes, per reason code (or None). It changes the rule
+    that stopped the job: the printer's own where it has one (``printer``), else the shared."""
+    change = _always_change(code, job)
+    if change:
+        node = job.get("_own_rules") or {}
+        for part in change["key"].split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if node is not None:
+            change["printer"] = job["printer"]
+    return change
+
+
+def _always_change(code: str, job: dict) -> dict | None:
     rules = job.get("_rules") or rules_mod.defaults()
     total = job.get("pages_total") or 0
     if code == "over_page_limit":
@@ -535,7 +548,7 @@ def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=
             )
         change = pend.get("always")
         if reply == "yes_always" and change:
-            entry = _apply_rule_change(change, because=prompt, how="reply", printer=None, env=env)
+            entry = _apply_rule_change(change, because=prompt, how="reply", printer=change.get("printer"), env=env)
             extra = f" Rule changed at their request: {entry['key']} {entry['old']} -> {entry['new']}; mention it in one short clause."
         elif frustrated and change:
             extra = (
@@ -559,9 +572,11 @@ def _settle(pend: dict, prompt: str, session: str, turn: dict, rules: dict, env=
 
 
 def _change_words(change: dict) -> str:
+    rule = change["key"].split(".")[-1].replace("_", " ")
+    where = f" for {change['printer']}" if change.get("printer") else ""
     if change["op"] == "add":
-        return f"add {change['value']} to {change['key'].split('.')[-1].replace('_', ' ')}"
-    return f"set {change['key'].split('.')[-1].replace('_', ' ')} to {change['value']}"
+        return f"add {change['value']} to {rule}{where}"
+    return f"set {rule} to {change['value']}{where}"
 
 
 def _apply_rule_change(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
@@ -581,10 +596,11 @@ def _apply_rule_change(change: dict, *, because: str, how: str, printer: str | N
 def _apply_rule_change_now(change: dict, *, because: str, how: str, printer: str | None, env=None) -> dict:
     from .. import printers
 
-    rules = rules_mod.load(env)
+    rules, reg = rules_mod.load(env), printers.load(env)
+    if printer:  # its own rules where it has some: a list grows from the printer's list
+        rules = printers.effective_rules(rules, reg, printer)
     old, new = rules_mod.plan_change(rules, change["key"], change["op"], change["value"])
     if printer:
-        reg = printers.load(env)
         printers.set_override(reg, printer, change["key"], new)
         printers.save(reg, env)
         entry = {"key": f"{printer}:{change['key']}", "old": old, "new": new}
