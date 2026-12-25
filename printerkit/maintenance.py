@@ -234,14 +234,25 @@ def canonical(action: str) -> str:
 
 def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
     """How often ``action`` was started on ``printer`` for the problem at hand, from the
-    ledger's ``maintenance`` rows (:data:`SAME_PROBLEM_HOURS`).
+    ledger's ``maintenance`` rows (:data:`SAME_PROBLEM_HOURS`). Deep cleanings without the
+    rest between them (:data:`REST_HOURS_BEFORE_SECOND_DEEP_CLEAN`) count as one.
 
     >>> rows = [{"action": "cleaning", "printer": "office", "time": t} for t in (0, 3.6e5, 3.7e5)]
     >>> times_done(rows, "cleaning", printer="office", now=3.8e5), times_done(rows, "cleaning", printer="b", now=3.8e5)
     (2, 0)
+    >>> [times_done([dict(r, action="deep_cleaning") for r in rows], "deep_cleaning", printer="office", now=t)
+    ...  for t in (3.8e5, 1)]
+    [1, 1]
     """
     since = now - SAME_PROBLEM_HOURS * 3600
-    return sum(r.get("action") == action and r.get("printer") == printer and r.get("time", 0) >= since for r in rows)
+    apart = REST_HOURS_BEFORE_SECOND_DEEP_CLEAN * 3600 if action == "deep_cleaning" else 0
+    n, last = 0, None
+    for r in rows:
+        at = r.get("time", 0)
+        same = r.get("action") == action and r.get("printer") == printer and since <= at <= now
+        if same and (last is None or at - last >= apart):
+            n, last = n + 1, at
+    return n
 
 
 def next_step(last: str | None, *, attempts: dict | None = None) -> Action | None:
@@ -253,7 +264,7 @@ def next_step(last: str | None, *, attempts: dict | None = None) -> Action | Non
     """
     attempts = attempts or {}
     if last == "nozzle_check":
-        last = next((k for k in ("deep_cleaning", "cleaning") if attempts.get(k)), last)
+        last = next((k for k in ("ink_flush", "deep_cleaning", "cleaning") if attempts.get(k)), last)
     if last is None:
         return ACTIONS["nozzle_check"]
     if last == "nozzle_check":

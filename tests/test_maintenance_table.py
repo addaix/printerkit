@@ -31,32 +31,65 @@ def _next(capsys, *argv):
     return _json(capsys, "maintain", "next", *argv)["action"]
 
 
-def _started(action, printer="office"):
+def _started(action, printer="office", *, hours_ago=0):
     """What the direct driver leaves in the ledger once it has started ``action``."""
-    state.record("maintenance", action=action, printer=printer)
+    entry = state.record("maintenance", action=action, printer=printer)
+    path = state.ledger_path()
+    rows = path.read_text().splitlines()[:-1]
+    path.write_text("\n".join([*rows, json.dumps({**entry, "time": entry["time"] - hours_ago * 3600})]) + "\n")
 
 
 def test_the_ladder_goes_up_with_what_was_done(env, capsys):  # noqa: F811
     assert _next(capsys) == "nozzle_check"
     assert _next(capsys, "--after", "nozzle_check") == "cleaning"
     # each cleaning is followed by a nozzle check: either may be the last step done
-    for done, then in [
-        ("cleaning", "cleaning"),
-        ("cleaning", "deep_cleaning"),
-        ("deep_cleaning", "deep_cleaning"),
-        ("deep_cleaning", "ink_flush"),
+    for hours_ago, done, then in [
+        (30, "cleaning", "cleaning"),
+        (29, "cleaning", "deep_cleaning"),
+        (28, "deep_cleaning", "deep_cleaning"),
+        (2, "deep_cleaning", "ink_flush"),
     ]:
-        _started(done)
+        _started(done, hours_ago=hours_ago)
         assert _next(capsys, "--after", done) == then
-        _started("nozzle_check")
+        _started("nozzle_check", hours_ago=hours_ago - 0.5)
         assert _next(capsys, "--after", "nozzle_check") == then
     # another printer has its own count
     assert _next(capsys, "--after", "cleaning", "--printer", "laser") == "cleaning"
 
 
-def test_a_second_deep_cleaning_waits_a_day(env, capsys):  # noqa: F811
-    assert "24 hours" in _json(capsys, "maintain", "next", "--after", "deep_cleaning")["first"]
-    assert "first" not in _json(capsys, "maintain", "next", "--after", "cleaning")
+@pytest.mark.parametrize("after", ["nozzle_check", "deep_cleaning"])
+def test_a_second_deep_cleaning_waits_a_day_and_the_flush_waits_for_both(env, capsys, after):  # noqa: F811
+    _started("deep_cleaning", hours_ago=2)
+    answer = _json(capsys, "maintain", "next", "--after", after)
+    assert answer["action"] == "deep_cleaning" and "24 hours" in answer["first"]
+    _started("deep_cleaning", hours_ago=1)  # without the rest: it is as one
+    assert _json(capsys, "maintain", "next", "--after", after) == answer
+
+
+def test_what_the_user_counted_goes_by_the_rest_too(env, capsys):  # noqa: F811
+    answer = _json(capsys, "maintain", "next", "--after", "deep_cleaning", "--times", "2")
+    assert answer["action"] == "ink_flush" and "24 hours" in answer["first"]
+    answer = _json(capsys, "maintain", "next", "--after", "cleaning")
+    assert "first" not in answer and answer["counted"] == {"cleaning": 1}
+    assert "--times" in answer["counted_note"]
+
+
+def test_after_a_flush_there_is_no_step_left(env, capsys):  # noqa: F811
+    _started("ink_flush")
+    for after in ("ink_flush", "nozzle_check"):
+        assert cli("maintain", "next", "--after", after) == 0
+        assert "support" in capsys.readouterr().out
+
+
+def test_another_name_works_in_how_and_guided(env, capsys):  # noqa: F811
+    for verb in ("how", "guided"):
+        assert _json(capsys, "maintain", verb, "alignment")["action"] == "head_alignment"
+
+
+@pytest.mark.parametrize("action", ["roller_cleaning", "bottom_plate_cleaning", "head_alignment"])
+def test_the_question_states_the_cost_of_the_table(env, action):  # noqa: F811
+    prompt("hello")
+    assert f"It uses {maintenance.ACTIONS[action].cost}." in str(bash(f"printerkit maintain {action}"))
 
 
 def test_instructions_shown_are_no_step_done(env, capsys):  # noqa: F811

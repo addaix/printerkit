@@ -240,7 +240,7 @@ SENTENCES = {
         "printer_not_ready": "Not printed: {printer} isn't answering (off, asleep or off the network), and a queued "
         "job would print whenever it wakes. Switch it on and say 'go', or say 'cancel'.",
         "not_asked": "Say 'print' and I'll send it to {printer} ({pages} pages).",
-        "uses_a_sheet": "Run {a} {job} on {printer}? It uses a sheet of paper and a little ink. Reply yes or no.",
+        "uses_a_sheet": "Run {a} {job} on {printer}? It uses {cost}. Reply yes or no.",
         "uses_ink": "Run {a} {job} on {printer}? It uses some ink. Reply yes or no.",
         "uses_more_ink": "Run {a} {job} on {printer}? It uses more ink than a normal cleaning. Reply yes or no.",
         "uses_a_lot_of_ink": "Run {a} {job} on {printer}? It uses a great amount of ink and fills the waste-ink "

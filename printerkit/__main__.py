@@ -278,12 +278,14 @@ def cmd_maintain(a):
         if a.after:
             out["counted"] = {k: n for k, n in done.items() if n}
             out["counted_note"] = (
-                "steps this tool started itself lately; it cannot see those the user started: ask how many "
-                "there were in all, and give it with --after STEP --times N"
+                "what --after and --times say, and otherwise the steps this tool started itself lately; it cannot "
+                "see those the user started: ask how many there were in all, and give it with --after STEP --times N"
             )
-        if step.key == a.after == "deep_cleaning":
-            hours = maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN
-            out["first"] = f"leave the printer switched off but plugged in for {hours} hours"
+        rest = f"{maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours switched off but plugged in"
+        if step.key == "deep_cleaning" and done["deep_cleaning"]:
+            out["first"] = f"after the last deep cleaning, leave the printer {rest}"
+        if step.key == "ink_flush":
+            out["first"] = f"only if the printer was {rest} between the two deep cleanings: ask the user"
         return out
     if a.action == "how":
         return maintenance.how_to(a.what, model=model, web_page=p.get("web_page", ""))
@@ -296,7 +298,8 @@ def cmd_maintain(a):
             )
         return RemoteUI(p["host"]).probe()
     if a.action == "guided":
-        return maintenance.run_guided(a.what, model=model, web_page=p.get("web_page") or f"http://{p.get('host')}/")
+        page = p.get("web_page") or (f"http://{p['host']}/" if p.get("host") else "")
+        return maintenance.run_guided(a.what, model=model, web_page=page)
     if a.action not in engine.MAINT_TIERS:
         raise PrinterkitError(f"unknown action {a.action!r}; see `printerkit maintain list`")
     job = engine.maint_spec(a.action, p["name"])
