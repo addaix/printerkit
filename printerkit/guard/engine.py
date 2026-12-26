@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import os
 import re
 import shlex
@@ -35,7 +36,7 @@ from pathlib import Path
 from .. import maintenance
 from ..util import PrinterkitError
 from . import rules as rules_mod
-from . import state
+from . import shellwalk, state
 from .classify import Ctx, Job, base_name, classify, classify_maintenance, classify_reply, gate
 
 EXIT_OK, EXIT_USAGE, EXIT_NEEDS_YES, EXIT_REFUSED, EXIT_NOT_READY = 0, 2, 3, 4, 5
@@ -729,6 +730,12 @@ ROUTE_NAMES = PRINT_ROUTES | {"ipptool", "soffice", "libreoffice", "lowriter"}
 #: Network tools that reach a printer's port or ``ipp://`` URI.
 NET_TOOLS = ("curl", "wget", "nc", "ncat")
 _PRINTER_ADDRESS = re.compile(r":(631|9100|515)\b|ipps?://")
+#: A printer's port as a word of its own (``nc printer 9100``).
+PRINTER_PORTS = ("631", "9100", "515")
+#: bash's network redirection to a printer's port: ``cat a.pdf > /dev/tcp/printer/9100``.
+_DEV_TCP = re.compile(r"/dev/(?:tcp|udp)/[^/\s]+/(?:631|9100|515)\b")
+#: Flags of a network tool that send a body, with the value attached or not (``-d@a``, ``--json @a``).
+_SENDS_DATA = ("-d", "-F", "-T", "-X", "--data", "--json", "--form", "--upload-file", "--post", "--body", "--method")
 #: A command name the shell finishes building: a variable, a substitution, a glob, a brace list.
 _BUILT = re.compile(r"[$`*?\[{]")
 #: The parts of a name made of variables or substitutions, matched as ``*``.
@@ -773,6 +780,7 @@ def _shell_args(args: list) -> list:
             continue
         if _REDIRECT.match(a):
             continue
+        a = shellwalk.with_substitutions(a)  # a message names `$(...)`, not the walk's placeholder
         out.append(os.path.expanduser(os.path.expandvars(a)))
     return out
 
@@ -802,30 +810,29 @@ def other_route(words: list, *, fed: bool = False) -> str:
     """
     cmd = re.split(r"[<>]", os.path.basename(words[0]))[0]
     args = words[1:]
+    if any(_DEV_TCP.search(w) for w in words):
+        return "/dev/tcp"
     if fed and (cmd == "ipptool" or (cmd in NET_TOOLS and _PRINTER_ADDRESS.search(" ".join(args)))):
         return cmd
     if cmd in PRINT_ROUTES:
         if cmd in ("enscript", "a2ps") and any(a.startswith(("-o", "--output", "-p")) for a in args):
             return ""
         return cmd
-    if cmd in ("soffice", "libreoffice", "lowriter") and any(a in ("-p", "--pt", "--print-to-file") for a in args):
-        return "" if "--print-to-file" in args else cmd
+    if cmd in ("soffice", "libreoffice", "lowriter") and any(
+        a in ("-p", "--pt", "-pt", "--print-to-file", "-print-to-file") or a.startswith(("--pt=", "-pt=")) for a in args
+    ):
+        return "" if {"--print-to-file", "-print-to-file"} & set(args) else cmd
     if cmd == "ipptool" and not _ipptool_reads_only(args):
         return "ipptool"
-    if (
-        cmd in NET_TOOLS
-        and _PRINTER_ADDRESS.search(" ".join(args))
-        and any(
-            a in ("-d", "--data", "--data-binary", "-T", "--upload-file", "-F", "--form") or a.startswith("-X")
-            for a in args
-        )
-        | (cmd in ("nc", "ncat"))
-    ):
+    at_printer = _PRINTER_ADDRESS.search(" ".join(args)) or (
+        cmd in ("nc", "ncat") and any(a in PRINTER_PORTS for a in args)
+    )
+    if cmd in NET_TOOLS and at_printer and (cmd in ("nc", "ncat") or any(a.startswith(_SENDS_DATA) for a in args)):
         return cmd
     return ""
 
 
-def built_forms(words: list, binds: dict) -> list:
+def built_forms(words: list, binds: dict, *, memo: dict | None = None) -> list:
     """The commands ``words`` may be once the shell builds its command name: each a list of words
     to judge with :func:`other_route`, its real arguments kept.
 
@@ -839,13 +846,21 @@ def built_forms(words: list, binds: dict) -> list:
     ([['ipptool', 'ipp://h/p']], [['lp', 'x']])
     >>> built_forms(["${EDITOR:-vi}", "notes-on-lpr.md"], {}), built_forms(["${P:-/usr/bin/lpr}"], {})
     ([], [['lpr']])
+    >>> built_forms(["$P", "a.pdf"], {"P": {"${PRINT_CMD:-lpr -P office}"}})
+    [['lpr', '-P', 'office', 'a.pdf']]
+
+    ``memo`` (a dict, one per line: its ``binds`` must not change) keeps each word's expansions,
+    so a word used on many commands is worked out once.
     """
     word, args = words[0], words[1:]
     if not _BUILT.search(word) or len(_SUB_WORD.sub("$S", word)) > MAX_GLOB_WORD:
         return []
     out = []
-    for made in sorted(_expansions(word, binds)):
-        expanded = _braces(made)
+    for made in sorted(_expansions(word, binds, memo=memo)):
+        pieces = made.split()  # an unquoted expansion is split into words: P="lpr -P office"
+        if not pieces:
+            continue
+        expanded = _braces(pieces[0]) + pieces[1:]
         name = os.path.basename(expanded[0])
         if not _GLOB_CHARS.sub("", name):
             continue  # nothing of the name is known
@@ -854,11 +869,15 @@ def built_forms(words: list, binds: dict) -> list:
     return out
 
 
-def _expansions(word: str, binds: dict, depth: int = 0) -> set:
+def _expansions(word: str, binds: dict, depth: int = 0, memo: dict | None = None) -> set:
     """The words ``word`` may become: each variable and substitution in it replaced by each value
-    it may have (``*`` for one not known), at most :data:`MAX_EXPANSIONS` of them."""
+    it may have (``*`` for one not known), at most :data:`MAX_EXPANSIONS` of them. Values that
+    make a route name are tried and kept first, so no number of other values can hide one."""
     from .shellwalk import scan, segments, substitution_body
 
+    memo = {} if memo is None else memo
+    if (word, depth) in memo:
+        return memo[word, depth]
     m = _REF.search(word)
     if not m:
         return {word}
@@ -871,37 +890,59 @@ def _expansions(word: str, binds: dict, depth: int = 0) -> set:
         except ValueError:
             segs = []
         values = {a for w in segs if os.path.basename(w[0]) in PRINTERS for a in w[1:] if not a.startswith("-")}
+        values |= set(binds.get(sub[1:], ()))  # the agent may name a variable so: __sub_0__=lp
     else:
-        values = set(binds.get(name or bare, ()))
+        values = binds.get(name or bare, frozenset())  # the line's own set: its split is cached
         if op and op.lstrip(":") in ("-", "=") and default:
-            values.add(default)
-    out = set()
-    for value in sorted(values or {"*"}):
-        out |= _expansions(word[: m.start()] + value + word[m.end() :], binds, depth + 1)
-        if len(out) >= MAX_EXPANSIONS:
+            values = frozenset(values) | {default}
+    head, tail = word[: m.start()], word[m.end() :]
+    helpful, rest = _split_values(frozenset(values))
+    out, made_route = set(), False
+    for value in [*sorted(helpful, key=lambda v: _route_first(head + v + tail)), *rest]:
+        got = _expansions(head + value + tail, binds, depth + 1, memo)
+        out |= got
+        made_route = made_route or any(not _route_first(g)[0] for g in got)
+        if len(out) >= MAX_EXPANSIONS and (made_route or len(out) >= MAX_EXPANSIONS * 4):
             break
-    return set(sorted(out)[:MAX_EXPANSIONS])
+    memo[word, depth] = set(sorted(out, key=_route_first)[:MAX_EXPANSIONS])
+    return memo[word, depth]
+
+
+@functools.lru_cache(maxsize=256)
+def _split_values(values: frozenset) -> tuple:
+    """``(values that may help make a route name, the others in order)``, worked out once per
+    set (5000 loop values over 1000 words, #25): a value helps when it holds a path, a space, a
+    glob, a variable, or a piece of a route name (``l``, ``ipp``), or is empty."""
+    helpful, rest = [], []
+    for v in sorted(values or {"*"}):
+        helps = not v or _BUILT.search(v) or "/" in v or " " in v or any(v in r for r in ROUTE_NAMES)
+        (helpful if helps else rest).append(v)
+    return tuple(helpful), tuple(rest)
+
+
+def _route_first(made: str) -> tuple:
+    """A sort key that puts first the words whose command name may be a route (the variables
+    still in them read as ``*``): ``lp``, ``l*``, ``$A$B`` before ``a0``."""
+    pieces = _REF.sub("*", made).split()
+    name = os.path.basename(pieces[0]) if pieces else "*"
+    if len(name) > MAX_GLOB_WORD:
+        return (True, made)
+    if not _BUILT.search(name):
+        return (name not in ROUTE_NAMES, made)
+    return (not any(fnmatch.fnmatchcase(r, n) for n in _braces(name) for r in ROUTE_NAMES), made)
 
 
 def bindings(command: str) -> dict:
-    """The values a command line gives each variable: ``X=v``, ``for X in a b``, ``read X <<< v``
-    (a substitution kept as its word, :func:`shellwalk.substitution_word`).
+    """Every value the command line gives each variable, anywhere on it (:func:`shellwalk.all_bindings`):
+    ``X=v`` (``export X=v``, ``env X=v cmd`` too), ``for X in a b``, ``read X <<< v``, ``${X:=v}``
+    (a substitution kept as its word, :func:`shellwalk.substitution_word`). Words in quotes are
+    data: ``git commit -m "for c in lp"`` gives ``c`` nothing.
 
     >>> b = bindings("for c in lp lpr; do $c a.pdf; done; I=$(command -v ipptool)")
-    >>> sorted(b["c"]), b["I"] == {"$__sub_" + "command -v ipptool".encode().hex() + "__"}
-    (['lp', 'lpr'], True)
+    >>> sorted(b["c"]), [shellwalk.substitution_body(w) for w in b["I"]]
+    (['lp', 'lpr'], ['command -v ipptool'])
     """
-    from .shellwalk import scan, split_heredocs
-
-    plain = as_read(scan(split_heredocs(command)[0])[0])
-    binds: dict = {}
-    for name, value in re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=([^\s;&|()]*)", plain):
-        binds.setdefault(name, set()).add(value)
-    for name, values in re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)", plain):
-        binds.setdefault(name, set()).update(values.split())
-    for name, value in re.findall(r"\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)\s*<<<\s*([^\s;&|()]+)", plain):
-        binds.setdefault(name, set()).add(value)
-    return binds
+    return {name: set(values) for name, values in shellwalk.all_bindings(command).items()}
 
 
 def _braces(word: str) -> list:
@@ -1050,12 +1091,12 @@ def hook_pretool(payload: dict, env=None) -> dict | None:
             "printerkit: blocked. The print rules and the guard's state are changed only through "
             "`printerkit` commands. Do not write them directly."
         )
-    walked = shellwalk.walk(command)
-    cmds = [words for _, words in walked]
-    binds = bindings(command)
-    for wrappers, words in walked:
+    walked = shellwalk.walk_bound(command)
+    cmds = [words for _, words, _ in walked]
+    memo: dict = {}  # one line: its words' expansions, worked out once (#25)
+    for wrappers, words, binds in walked:  # every value the line gives its variables (#25)
         fed = bool(shellwalk.FEEDERS & set(wrappers))
-        forms = [words, *built_forms(words, binds)] if words else []
+        forms = [words, *built_forms(words, binds, memo=memo)] if words else []
         route = next((r for r in (other_route(f, fed=fed) for f in forms) if r), "")
         if route:
             return _deny(
