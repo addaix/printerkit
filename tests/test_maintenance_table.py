@@ -93,12 +93,12 @@ def test_cleanings_out_of_order_do_not_count_more_than_in_order(hours_ago):
 
 @pytest.mark.parametrize("after, said", [("deep_cleaning", True), ("nozzle_check", True), ("cleaning", False)])
 def test_the_note_says_how_deep_cleanings_are_counted(env, capsys, after, said):  # noqa: F811
-    rule = "N is 1, plus 1 for each that came 24 hours or more after the one before"
+    rule = "count the first in that time, and then only those that came 24 hours or more after the one before"
     for ledger in ((), ("cleaning", "deep_cleaning")):  # the user may have started them: nothing is in it then
         for action in ledger:
             _started(action)
         note = _json(capsys, "maintain", "next", "--after", after)["counted_note"]
-        assert (rule in note) is said and "in the last 72 hours" in note
+        assert (rule in note) is said and "in the last 72 hours" in note and "if none, leave out --times" in note
 
 
 def test_a_row_at_time_zero_is_a_row():
