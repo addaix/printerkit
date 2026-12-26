@@ -279,9 +279,10 @@ def cmd_maintain(a):
             out["counted"] = {k: n for k, n in done.items() if n}
             out["counted_note"] = (
                 "what --after and --times say, and otherwise the steps this tool started itself lately; it cannot "
-                "see those the user started: ask how many there were in all, and give it with --after STEP --times N"
+                f"see those the user started: ask how many there were in all in the last {maintenance.SAME_PROBLEM_HOURS} "
+                "hours (older ones were for another problem), and give it with --after STEP --times N"
             )
-            if done["deep_cleaning"] and a.after != "cleaning":
+            if a.after != "cleaning":
                 out["counted_note"] += (
                     ". Of deep cleanings, N is 1, plus 1 for each that came "
                     f"{maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours or more after the one before: ask when "

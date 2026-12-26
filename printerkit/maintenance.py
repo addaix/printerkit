@@ -252,7 +252,7 @@ def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
         at = r.get("time", 0)
         same = r.get("action") == action and r.get("printer") == printer and since <= at <= now
         if same:
-            n, last = n + (last is None or at - last >= apart), max(at, last or at)
+            n, last = n + (last is None or at - last >= apart), at if last is None else max(at, last)
     return n
 
 
