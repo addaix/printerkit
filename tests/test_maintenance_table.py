@@ -74,18 +74,29 @@ def test_three_deep_cleanings_with_no_rest_between_two_of_them_are_one(env, caps
     assert (answer["action"], answer["counted"]) == ("deep_cleaning", {"deep_cleaning": 1})
 
 
-@pytest.mark.parametrize("hours, times", [((46, 23, 0), 1), ((47, 23, 0), 2), ((71, 47, 23), 3), ((50, 49, 1), 2)])
+@pytest.mark.parametrize(
+    "hours, times", [((46, 23, 0), 1), ((47, 23, 0), 2), ((71, 47, 23), 3), ((50, 49, 1), 2), ((1, 24, 0), 1)]
+)
 def test_deep_cleanings_are_counted_by_the_rest_before_each(hours, times):
     now = 1e6
     rows = [{"action": "deep_cleaning", "printer": "office", "time": now - h * 3600} for h in hours]
     assert maintenance.times_done(rows, "deep_cleaning", printer="office", now=now) == times
 
 
+@pytest.mark.parametrize("hours_ago", [(1, 47, 25), (0, 1, 1)])
+def test_cleanings_out_of_order_do_not_count_more_than_in_order(hours_ago):
+    """Rows are written in order; one older than the row above it means the clock was set back."""
+    now = 1e6
+    rows = [{"action": "cleaning", "printer": "office", "time": now - h * 3600} for h in hours_ago]
+    assert maintenance.times_done(rows, "cleaning", printer="office", now=now) == 1
+
+
 @pytest.mark.parametrize("after, said", [("deep_cleaning", True), ("nozzle_check", True), ("cleaning", False)])
 def test_the_note_says_how_deep_cleanings_are_counted(env, capsys, after, said):  # noqa: F811
-    _started("cleaning" if after == "cleaning" else "deep_cleaning")
+    _started("cleaning", hours_ago=30)
+    _started("deep_cleaning")
     note = _json(capsys, "maintain", "next", "--after", after)["counted_note"]
-    assert ("less than 24 hours apart count as one" in note and "had that rest" in note) is said
+    assert ("N is 1, plus 1 for each that came 24 hours or more after the one before" in note) is said
 
 
 @pytest.mark.parametrize("after", ["cleaning", "deep_cleaning", "nozzle_check", "ink_flush"])

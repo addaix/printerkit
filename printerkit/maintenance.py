@@ -235,7 +235,8 @@ def canonical(action: str) -> str:
 def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
     """How often ``action`` was started on ``printer`` for the problem at hand, from the
     ledger's ``maintenance`` rows (:data:`SAME_PROBLEM_HOURS`). A deep cleaning without the
-    rest since the one before (:data:`REST_HOURS_BEFORE_SECOND_DEEP_CLEAN`) is not counted.
+    rest since the one before (:data:`REST_HOURS_BEFORE_SECOND_DEEP_CLEAN`) is not counted. Nor
+    is a row older than one above it (the clock was set back): too few is the safe side.
 
     >>> rows = [{"action": "cleaning", "printer": "office", "time": t} for t in (0, 3.6e5, 3.7e5)]
     >>> times_done(rows, "cleaning", printer="office", now=3.8e5), times_done(rows, "cleaning", printer="b", now=3.8e5)
@@ -251,7 +252,7 @@ def times_done(rows: list, action: str, *, printer: str, now: float) -> int:
         at = r.get("time", 0)
         same = r.get("action") == action and r.get("printer") == printer and since <= at <= now
         if same:
-            n, last = n + (last is None or at - last >= apart), at
+            n, last = n + (last is None or at - last >= apart), max(at, last or at)
     return n
 
 

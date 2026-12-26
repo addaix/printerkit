@@ -281,10 +281,11 @@ def cmd_maintain(a):
                 "what --after and --times say, and otherwise the steps this tool started itself lately; it cannot "
                 "see those the user started: ask how many there were in all, and give it with --after STEP --times N"
             )
-            if done["deep_cleaning"]:
+            if done["deep_cleaning"] and a.after != "cleaning":
                 out["counted_note"] += (
-                    f". Deep cleanings less than {maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours apart count "
-                    "as one: for --times, ask how many had that rest between them"
+                    ". Of deep cleanings, N is 1, plus 1 for each that came "
+                    f"{maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours or more after the one before: ask when "
+                    "each was"
                 )
         rest = f"{maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours switched off but plugged in"
         if step.key == "deep_cleaning" and done["deep_cleaning"]:
