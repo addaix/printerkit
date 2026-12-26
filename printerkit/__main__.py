@@ -279,11 +279,13 @@ def cmd_maintain(a):
             out["counted"] = {k: n for k, n in done.items() if n}
             out["counted_note"] = (
                 "what --after and --times say, and otherwise the steps this tool started itself lately; it cannot "
-                "see those the user started: ask how many there were in all, and give it with --after STEP --times N"
+                f"see those the user started: ask how many there were in all in the last {maintenance.SAME_PROBLEM_HOURS} "
+                "hours (older ones are taken to be for another problem), and give it with --after STEP --times N; if "
+                "none, leave out --times"
             )
-            if done["deep_cleaning"] and a.after != "cleaning":
+            if a.after != "cleaning":
                 out["counted_note"] += (
-                    ". Of deep cleanings, N is 1, plus 1 for each that came "
+                    ". Of deep cleanings, if there were any, count the first in that time, and then only those that came "
                     f"{maintenance.REST_HOURS_BEFORE_SECOND_DEEP_CLEAN} hours or more after the one before: ask when "
                     "each was"
                 )
@@ -659,7 +661,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--times",
         type=int,
-        help="next: how many times that step was done in all (default: what this tool started lately)",
+        help="next: how many times that step was done for this problem (the answer says how to count them; "
+        "default: what this tool started)",
     )
 
     p = verb(
