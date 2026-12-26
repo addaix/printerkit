@@ -66,6 +66,50 @@ def test_a_second_deep_cleaning_waits_a_day_and_the_flush_waits_for_both(env, ca
     assert _json(capsys, "maintain", "next", "--after", after) == answer
 
 
+def test_three_deep_cleanings_with_no_rest_between_two_of_them_are_one(env, capsys):  # noqa: F811
+    """Each is counted from the one before it, not from the last one that counted."""
+    for hours_ago in (46, 23, 0):
+        _started("deep_cleaning", hours_ago=hours_ago)
+    answer = _json(capsys, "maintain", "next", "--after", "deep_cleaning")
+    assert (answer["action"], answer["counted"]) == ("deep_cleaning", {"deep_cleaning": 1})
+
+
+@pytest.mark.parametrize(
+    "hours, times", [((46, 23, 0), 1), ((47, 23, 0), 2), ((71, 47, 23), 3), ((50, 49, 1), 2), ((1, 24, 0), 1)]
+)
+def test_deep_cleanings_are_counted_by_the_rest_before_each(hours, times):
+    now = 1e6
+    rows = [{"action": "deep_cleaning", "printer": "office", "time": now - h * 3600} for h in hours]
+    assert maintenance.times_done(rows, "deep_cleaning", printer="office", now=now) == times
+
+
+@pytest.mark.parametrize("hours_ago", [(1, 47, 25), (0, 1, 1)])
+def test_cleanings_out_of_order_do_not_count_more_than_in_order(hours_ago):
+    """Rows are written in order; one older than the row above it means the clock was set back."""
+    now = 1e6
+    rows = [{"action": "cleaning", "printer": "office", "time": now - h * 3600} for h in hours_ago]
+    assert maintenance.times_done(rows, "cleaning", printer="office", now=now) == 1
+
+
+@pytest.mark.parametrize("after, said", [("deep_cleaning", True), ("nozzle_check", True), ("cleaning", False)])
+def test_the_note_says_how_deep_cleanings_are_counted(env, capsys, after, said):  # noqa: F811
+    _started("cleaning", hours_ago=30)
+    _started("deep_cleaning")
+    note = _json(capsys, "maintain", "next", "--after", after)["counted_note"]
+    assert ("N is 1, plus 1 for each that came 24 hours or more after the one before" in note) is said
+
+
+@pytest.mark.parametrize("after", ["cleaning", "deep_cleaning", "nozzle_check", "ink_flush"])
+def test_a_flush_in_the_ledger_is_never_offered_again(env, capsys, after):  # noqa: F811
+    _started("deep_cleaning", hours_ago=60)
+    _started("deep_cleaning", hours_ago=30)
+    _started("ink_flush", hours_ago=4)
+    assert cli("maintain", "next", "--after", after) == 0
+    out = capsys.readouterr().out
+    assert "support" in out and "Ink flush" not in out
+    assert _next(capsys) == "nozzle_check"  # a new look at the pattern is always there
+
+
 def test_what_the_user_counted_goes_by_the_rest_too(env, capsys):  # noqa: F811
     answer = _json(capsys, "maintain", "next", "--after", "deep_cleaning", "--times", "2")
     assert answer["action"] == "ink_flush" and "24 hours" in answer["first"]
