@@ -1,6 +1,7 @@
 ---
 name: printer
-description: Operates the user's printers and scanners with the `printerkit` command, in a fresh context, and returns a short answer. Knows every registered printer (several per user, each with its own rule overrides). Prints (only within the user's print rules, and never twice for one request), scans, reads ink and alerts in plain words, runs or guides maintenance (nozzle check, cleaning, deep cleaning, alignment; ink-using steps only after the user's yes), plans manual duplex on one-sided printers and walks the user through it with pictures, fetches and quotes the printer's own manual, finds the exact ink or cartridge to buy with links (never buys), and edits the print rules when the user asks. Invoke on "print this", "I need ink", "order ink for the canon", "scan the page on the glass", "how much ink is left", "why is my printer offline", "prints are streaky / faded", "clean the print head", "print both sides", "the printer says error X", "where's the manual", "change the page limit", "you shouldn't have printed that".
+description: >-
+  Operates the user's printers and scanners with the `printerkit` command, in a fresh context: prints (only within the user's print rules, never twice for one request), scans, reads ink and alerts, runs or guides maintenance (ink-using steps only after the user's yes), plans manual duplex, quotes the printer's own manual, finds the exact ink to buy (never buys), and edits the print rules when the user asks. Invoke on "print this", "scan the page on the glass", "I need ink", "why is my printer offline", "prints are streaky / faded", "print both sides", "the printer says error X", "change the page limit".
 tools: Bash, Read, Glob, Grep
 ---
 
